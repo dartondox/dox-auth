@@ -54,12 +54,15 @@ await auth.pruneExpiredAccessTokens();        // delete expired rows, eg. from a
 AccessToken next = await auth.rotateAccessToken(
   auth.currentAccessToken!,
   grace: const Duration(minutes: 2),
+  name: 'cli',                          // optional
+  expiresIn: const Duration(days: 30),  // optional
 );
 ```
 
 - The new token keeps the user, name and abilities of the old one.
 - A token can be rotated only once. A second rotate throws `UnAuthorizedException` (401).
 - `grace` is how long the old token still works. Keep it short.
+- `name` gives the new token another name. `expiresIn` sets its life. Without it, the `expiresIn` of the driver is used.
 - A revoked or expired token throws `UnAuthorizedException`. A token of another guard or a negative `grace` throws `ArgumentError`.
 - It needs the `rotated_at` column. On an old table, add it: `t.dateTimeTz('rotated_at').nullable();` in a new migration. Without it, rotate throws `StateError`.
 - `setAccessTokenAbilities(token, <String>['2fa'])` changes what a token can do.
