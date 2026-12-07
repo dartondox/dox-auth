@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:dox_auth/dox_auth.dart';
 import 'package:dox_core/dox_core.dart';
+import 'package:dox_core/router/route_data.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:test/test.dart';
 
@@ -105,6 +106,37 @@ class TwoHeaderRequest extends FakeRequest {
   String? header(String key) {
     throw HttpException('More than one value for header $key');
   }
+}
+
+/// The headers of a real request with two `Authorization` lines: the
+/// Dox servers give the first value, with no throw.
+class TwoLineHeaders implements HttpHeaders {
+  TwoLineHeaders(this.lines);
+
+  final List<String> lines;
+
+  @override
+  List<String>? operator [](String name) =>
+      name.toLowerCase() == HttpHeaders.authorizationHeader ? lines : null;
+
+  @override
+  String? value(String name) => this[name]?.first;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class NoHttpRequest implements HttpRequest {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+DoxRequest doxRequestWith(List<String> lines) {
+  return DoxRequest(
+    route: RouteData(method: 'GET', path: '/', controllers: <dynamic>[]),
+    httpHeaders: TwoLineHeaders(lines),
+    httpRequest: NoHttpRequest(),
+  );
 }
 
 FakeRequest bearer(String? token) {
@@ -1507,6 +1539,20 @@ void main() {
     setUp(() {
       handler = RecordingExceptionHandler();
       Dox().config = AppConfig(appKey: secret, exceptionHandler: handler);
+    });
+
+    test('two Authorization lines that give the first value: no token', () {
+      String token = Auth().login(users[1]!)!;
+      expect(
+        JwtAuthDriver.bearerToken(doxRequestWith(<String>['Bearer $token'])),
+        token,
+      );
+      expect(
+        JwtAuthDriver.bearerToken(
+          doxRequestWith(<String>['Bearer $token', 'Bearer $token']),
+        ),
+        isNull,
+      );
     });
 
     test('two Authorization headers: no user, nothing reported', () async {

@@ -1,6 +1,6 @@
 // ignore_for_file: depend_on_referenced_packages
 import 'dart:convert';
-import 'dart:io' show HttpException;
+import 'dart:io' show HttpException, HttpHeaders;
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -181,9 +181,18 @@ class JwtAuthDriver extends AuthDriver {
     try {
       header = req.header('Authorization');
     } on HttpException {
+      // a server that throws on a repeated header
       return null;
     }
-    return header?.replaceFirst(_bearerPrefix, '');
+    if (header == null) return null;
+    // the Dox servers give the first value of a repeated header: count
+    // the lines, so a second token is never ignored
+    if (req is DoxRequest && _lines(req.httpHeaders) > 1) return null;
+    return header.replaceFirst(_bearerPrefix, '');
+  }
+
+  static int _lines(HttpHeaders headers) {
+    return headers[HttpHeaders.authorizationHeader]?.length ?? 0;
   }
 
   /// verify token and get model from provider

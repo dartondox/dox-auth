@@ -1,5 +1,6 @@
-## Unreleased
+## 3.2.3
 
+- Fix: a request with two `Authorization` lines has no token again, and gets a normal `401`. dox_http_native 3.2.12 and dox_http_server 0.0.2 give the first value of a repeated header and do not throw. Before this fix, dox_auth then used the first token. Now dox_auth counts the lines.
 - The AI agent skill (dox-auth-guide) now covers the `Ability` constants, `Gate.hasAbility`, `Gate.policyOf`, `Gate.isDefined`, `AuthMiddleware.asOptional()`, the `endSessionsOnPasswordChange` flag with `logoutOtherDevices` and `updateSessionPasswordHash`, and `name` and `expiresIn` of `rotateAccessToken`.
 
 ## 3.2.2
