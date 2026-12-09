@@ -888,6 +888,27 @@ void main() {
       await Auth.forgetCachedUser(FakeUser()..tempIdValue = 1);
     });
 
+    test('hasUserCache and forgetCachedUserById', () async {
+      initWith(JwtAuthDriver(secret: SecretKey(secret)));
+      expect(Auth.hasUserCache, isFalse);
+      initWith(
+        JwtAuthDriver(
+          secret: SecretKey(secret),
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      expect(Auth.hasUserCache, isTrue);
+      String token = Auth().login(users[1]!)!;
+      expect(await loggedIn(token), isTrue);
+      users.clear();
+      expect(await loggedIn(token), isTrue);
+      // another table: not dropped
+      await Auth.forgetCachedUserById('admins', 1);
+      expect(await loggedIn(token), isTrue);
+      await Auth.forgetCachedUserById(FakeUser().tableName, 1);
+      expect(await loggedIn(token), isFalse);
+    });
+
     test('forgetUser with a null id does nothing', () async {
       initWith(
         JwtAuthDriver(

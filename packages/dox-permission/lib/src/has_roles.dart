@@ -33,11 +33,10 @@ import 'store.dart';
 /// - with `revocation` off only on this isolate. The other isolates see
 ///   the change after `userCacheTtl`, like any other change to the user.
 ///
-/// A `Role` change (eg. `Role.givePermissionTo`) can not know its users,
-/// so it is seen on a new model, after [forgetPermissions], or after
-/// `userCacheTtl`. To make it seen at once, call
-/// `Auth.forgetCachedUser(user)` for the users of the role (with
-/// `revocation: true` for all isolates).
+/// A `Role` change (eg. `Role.givePermissionTo`, or a delete of the
+/// role) drops every user of the role from the user cache in the same
+/// way (see `Role.forgetCachedUsers`). A model that the app already
+/// holds sees it after [forgetPermissions], or on a new model.
 ///
 /// The cache key is the id as it was stored when the user logged in.
 /// When the id you have may differ in case (eg. an upper-case uuid from

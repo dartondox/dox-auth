@@ -142,6 +142,26 @@ class JwtUser extends Model<JwtUser> with HasRoles<JwtUser> {
   }
 }
 
+/// [JwtUser] of the `admins` table.
+class JwtAdmin extends Model<JwtAdmin> with HasRoles<JwtAdmin> {
+  JwtAdmin([int? id]) {
+    tempIdValue = id;
+  }
+
+  @override
+  String get tableName => 'admins';
+
+  @override
+  Map<String, dynamic> convertToMap(dynamic i) => <String, dynamic>{
+    'id': tempIdValue,
+  };
+
+  @override
+  Future<JwtAdmin?> find(dynamic arg1, [dynamic arg2]) async {
+    return arg1 is int ? JwtAdmin(arg1) : null;
+  }
+}
+
 class Post {
   final int userId;
 

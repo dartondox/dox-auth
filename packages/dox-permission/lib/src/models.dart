@@ -1,3 +1,5 @@
+// ignore_for_file: depend_on_referenced_packages
+import 'package:dox_auth/dox_auth.dart';
 import 'package:dox_orm/dox_orm.dart';
 
 import 'permission_tables.dart';
@@ -10,6 +12,10 @@ import 'store.dart';
 /// await admin.givePermissionTo('edit posts');
 /// await admin.hasPermissionTo('edit posts'); // true
 /// ```
+/// A change to the permissions of a role, or a delete of the role, also
+/// drops the users of the role from the auth user cache
+/// (`JwtAuthDriver(userCacheTtl: ...)`) after the commit. See
+/// [forgetCachedUsers].
 class Role extends _Named<Role> {
   @override
   String get tableName => PermissionTables.roles;
@@ -46,6 +52,73 @@ class Role extends _Named<Role> {
 
   Map<String, Object> get _owner => <String, Object>{'role_id': _id};
 
+  /// Drops every user of this role from the auth user cache, so their
+  /// next request loads them (and their permissions) again. The
+  /// permission writes of this class and a delete of the role call it
+  /// for you. Call it yourself after you change the tables by hand.
+  /// With `revocation: true` it reaches all isolates, else only this
+  /// one: the others see the change after `userCacheTtl`.
+  ///
+  /// It does nothing (no query) when no guard keeps users in a cache.
+  /// It does not throw: an error is reported to
+  /// `AppConfig.exceptionHandler`.
+  /// ```
+  /// await admin.forgetCachedUsers();
+  /// ```
+  Future<void> forgetCachedUsers() async {
+    await _forgetLater(await _cachedUsers());
+  }
+
+  /// the (user table, id) of each user of this role, when a guard keeps
+  /// users in a cache. Else none, with no query.
+  Future<List<(String, Object)>> _cachedUsers() async {
+    if (!Auth.hasUserCache) return const <(String, Object)>[];
+    try {
+      List<Map<String, dynamic>> rows = await Store.table(
+        PermissionTables.userRoles,
+      ).select(<String>['user_type', 'user_id']).where('role_id', _id).get();
+      return <(String, Object)>[
+        for (Map<String, dynamic> row in rows)
+          if (row['user_id'] != null)
+            ('${row['user_type']}', row['user_id'] as Object),
+      ];
+    } catch (error, stackTrace) {
+      // the write is done: a failed read must not throw after it
+      AuthDriver.reportError(error, stackTrace);
+      return const <(String, Object)>[];
+    }
+  }
+
+  /// drops [users] from the user cache after the commit
+  static Future<void> _forgetLater(List<(String, Object)> users) async {
+    if (users.isEmpty) return;
+    await QueryBuilder.afterCommit(() async {
+      // ponytail: one cache write per user of the role, so a role with
+      // many users costs many writes. Upgrade: one "fresh after" key per
+      // role, read by the auth check of each user.
+      for ((String, Object) user in users) {
+        await Auth.forgetCachedUserById(user.$1, user.$2);
+      }
+    }, connection: Permissions.connection);
+  }
+
+  /// Deletes the role. Its users lose it, and leave the user cache.
+  @override
+  Future<int> delete() => _deleteRole(super.delete);
+
+  /// Deletes the role. Its users lose it, and leave the user cache.
+  @override
+  Future<int> forceDelete() => _deleteRole(super.forceDelete);
+
+  Future<int> _deleteRole(Future<int> Function() delete) async {
+    if (id == null) return delete();
+    // read before the delete: the foreign key removes the rows
+    List<(String, Object)> users = await _cachedUsers();
+    int count = await delete();
+    if (count > 0) await _forgetLater(users);
+    return count;
+  }
+
   /// Gives this role the permission [name]. It throws
   /// [PermissionNotFoundException] when there is no such permission.
   /// ```
@@ -61,6 +134,7 @@ class Role extends _Named<Role> {
       'permission_id',
       ids,
     );
+    await forgetCachedUsers();
   }
 
   /// Takes the permission [name] from this role.
@@ -77,6 +151,7 @@ class Role extends _Named<Role> {
       'permission_id',
       ids.single,
     );
+    await forgetCachedUsers();
   }
 
   /// Gives this role exactly [names], and takes the others. It runs in
@@ -84,14 +159,15 @@ class Role extends _Named<Role> {
   /// ```
   /// await admin.syncPermissions(<String>['edit posts', 'delete posts']);
   /// ```
-  Future<void> syncPermissions(List<String> names) {
-    return Store.sync(
+  Future<void> syncPermissions(List<String> names) async {
+    await Store.sync(
       PermissionTables.rolePermissions,
       _owner,
       'permission_id',
       PermissionTables.permissions,
       names,
     );
+    await forgetCachedUsers();
   }
 
   /// true when this role has the permission [name]. An unknown name

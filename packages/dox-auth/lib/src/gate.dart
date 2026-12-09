@@ -148,7 +148,9 @@ class Gate {
   /// never for a guest. A package like dox_permission uses it, so a
   /// permission can never skip a gate, a policy or a deny of [before].
   /// ```
-  /// Gate.fallback((User user, String ability) => user.can(ability));
+  /// Gate.fallback(
+  ///   (User user, String ability) => user.abilities.contains(ability),
+  /// );
   /// ```
   static void fallback<U>(GateFallback<U> check) {
     _fallbacks.add(_Fallback<U>(check));

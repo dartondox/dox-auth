@@ -568,18 +568,46 @@ class Auth implements IAuth {
   /// await Auth.forgetCachedUser(user);
   /// ```
   static Future<void> forgetCachedUser(Model<dynamic> user) async {
-    AuthEngine engine = AuthEngine();
     Object? id = user.tempIdValue;
-    if (!engine.isReady || id == null) return;
+    if (id != null) await forgetCachedUserById(user.tableName, id);
+  }
+
+  /// Like [forgetCachedUser], for the user [id] of the user table
+  /// [table], with no loaded model. For a package that knows only the
+  /// rows (like the users of a role).
+  /// ```
+  /// await Auth.forgetCachedUserById('users', 1);
+  /// ```
+  static Future<void> forgetCachedUserById(String table, Object id) async {
+    AuthEngine engine = AuthEngine();
+    if (!engine.isReady) return;
     for (MapEntry<String, AuthGuard> entry in engine.config.guards.entries) {
-      Object? model = entry.value.provider.model();
       AuthDriver driver = entry.value.driver;
-      if (driver is UserCacheDriver &&
-          model is Model<dynamic> &&
-          model.tableName == user.tableName) {
+      if (driver is! UserCacheDriver ||
+          !(driver as UserCacheDriver).cachesUsers) {
+        continue;
+      }
+      Object? model = entry.value.provider.model();
+      if (model is Model<dynamic> && model.tableName == table) {
         await (driver as UserCacheDriver).forgetCachedUser(id, entry.key);
       }
     }
+  }
+
+  /// true when a guard keeps users in a cache (a [UserCacheDriver] with
+  /// `cachesUsers`, like `JwtAuthDriver(userCacheTtl: ...)`). A package
+  /// can skip the work of [forgetCachedUserById] when it is false.
+  static bool get hasUserCache {
+    AuthEngine engine = AuthEngine();
+    if (!engine.isReady) return false;
+    for (AuthGuard guard in engine.config.guards.values) {
+      AuthDriver driver = guard.driver;
+      if (driver is UserCacheDriver &&
+          (driver as UserCacheDriver).cachesUsers) {
+        return true;
+      }
+    }
+    return false;
   }
 
   AccessTokenAuthDriver get _accessTokenDriver {

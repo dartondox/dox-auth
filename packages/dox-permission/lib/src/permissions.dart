@@ -14,7 +14,7 @@ import 'has_roles.dart';
 /// that a gate or a policy (of any model) has. A policy that wants a
 /// permission asks for it itself:
 /// ```
-/// bool update(User user, Post post) =>
+/// Future<bool> update(User user, Post post) async =>
 ///     post.userId == user.id || await user.hasPermissionTo('edit posts');
 /// ```
 ///

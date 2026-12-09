@@ -353,6 +353,66 @@ void tests(String connection) {
     expect(user.checks, 2);
   });
 
+  group('role writes and the user cache', () {
+    void useGuard(JwtAuthDriver driver) {
+      Auth.initialize(
+        AuthConfig(
+          defaultGuard: 'jwt',
+          guards: <String, AuthGuard>{
+            'jwt': AuthGuard(
+              driver: driver,
+              provider: AuthProvider(model: () => TestUser()),
+            ),
+          },
+        ),
+      );
+    }
+
+    tearDown(() {
+      Auth.initialize(AuthConfig(defaultGuard: 'none'));
+      Dox().initialize(AppConfig(appKey: 'k' * 32, totalIsolate: 1));
+    });
+
+    test('no user query when no guard keeps users', () async {
+      Role editor = await Role.findByName('editor');
+      await TestUser(1).assignRole('editor');
+      Future<int> revokeAndGive() => queriesOf(() async {
+        await editor.revokePermissionTo('edit posts');
+        await editor.givePermissionTo('edit posts');
+      });
+
+      int plain = await revokeAndGive();
+      useGuard(JwtAuthDriver(secret: SecretKey('k' * 32)));
+      expect(await revokeAndGive(), plain);
+      useGuard(
+        JwtAuthDriver(
+          secret: SecretKey('k' * 32),
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      expect(await revokeAndGive(), plain + 2);
+    });
+
+    test('a store error is reported, the role write stays', () async {
+      RecordingHandler handler = RecordingHandler();
+      Dox().config = AppConfig(appKey: 'k' * 32, exceptionHandler: handler);
+      useGuard(
+        JwtAuthDriver(
+          secret: SecretKey('k' * 32),
+          revocation: true,
+          revocationStore: 'missing',
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      await TestUser(1).assignRole('editor');
+      handler.errors.clear();
+      Role editor = await Role.findByName('editor');
+      await editor.revokePermissionTo('edit posts');
+      expect(handler.errors, hasLength(1));
+      expect(await editor.permissionNames(), <String>['delete posts']);
+    });
+  });
+
   group('text ids', () {
     setUpAll(() => remakeTables(connection, stringIds: true));
     tearDownAll(() => remakeTables(connection));
@@ -524,4 +584,12 @@ Future<int> countRows(String connection, String table) async {
       .getDBDriver(connection)
       .query('SELECT COUNT(*) AS c FROM $table');
   return int.parse('${rows.single.values.first}');
+}
+
+/// Keeps the errors that Dox reports.
+class RecordingHandler extends ExceptionHandler {
+  final List<Object> errors = <Object>[];
+
+  @override
+  void report(Object error, StackTrace stackTrace) => errors.add(error);
 }

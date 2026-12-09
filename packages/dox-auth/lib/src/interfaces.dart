@@ -99,6 +99,9 @@ class AuthFlags {
 /// `userCacheTtl`. `Auth.forgetCachedUser` uses it. A driver with no
 /// user cache does not implement it.
 abstract interface class UserCacheDriver {
+  /// true when this driver keeps users now (eg. `userCacheTtl` is set)
+  bool get cachesUsers;
+
   /// Drop the user [id] of [guard] from the cache, so the next request
   /// loads it again. It does not throw: a store error is reported.
   Future<void> forgetCachedUser(Object id, String guard);

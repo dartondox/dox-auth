@@ -72,7 +72,7 @@ class RoleRouter extends Router {
       const Can('update', param: 'post'),
       (DoxRequest req, Post post) => 'updated',
     ]);
-    for (String guard in <String>['jwt', 'short']) {
+    for (String guard in <String>['jwt', 'short', 'jwtadmin']) {
       Route.get('$guard/admin', <dynamic>[
         AuthMiddleware(guard: guard),
         HasRole('admin'),
@@ -131,6 +131,13 @@ void main() {
               userCacheTtl: const Duration(minutes: 1),
             ),
             provider: AuthProvider(model: () => JwtUser()),
+          ),
+          'jwtadmin': AuthGuard(
+            driver: JwtAuthDriver(
+              secret: SecretKey('k' * 32),
+              userCacheTtl: const Duration(minutes: 1),
+            ),
+            provider: AuthProvider(model: () => JwtAdmin()),
           ),
           'short': AuthGuard(
             driver: JwtAuthDriver(
@@ -247,26 +254,50 @@ void main() {
       },
     );
 
-    test('a Role change is seen after forgetCachedUser or the ttl', () async {
+    test('a Role change drops the users of the role at once', () async {
       Role writer = await Role.findOrCreate('writer');
       await writer.givePermissionTo('edit posts');
       await JwtUser(7).assignRole('writer');
-      DoxTestClient jwt = client.withToken(tokenOf('jwt', 7));
+      await JwtAdmin(7).assignRole('writer');
+      DoxTestClient user = client.withToken(tokenOf('jwt', 7));
+      DoxTestClient admin = client.withToken(tokenOf('jwtadmin', 7));
       DoxTestClient short = client.withToken(tokenOf('short', 7));
-      expect((await jwt.get('/jwt/edit')).status, 200);
+      expect((await user.get('/jwt/edit')).status, 200);
+      expect((await admin.get('/jwtadmin/edit')).status, 200);
       expect((await short.get('/short/edit')).status, 200);
 
       await writer.revokePermissionTo('edit posts');
-      // the documented bound: the cached model still has the old names
-      expect((await jwt.get('/jwt/edit')).status, 200);
-      expect((await short.get('/short/edit')).status, 200);
-
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect((await user.get('/jwt/edit')).status, 403);
+      expect((await admin.get('/jwtadmin/edit')).status, 403);
       expect((await short.get('/short/edit')).status, 403);
-      expect((await jwt.get('/jwt/edit')).status, 200);
 
-      await Auth.forgetCachedUser(JwtUser(7));
-      expect((await jwt.get('/jwt/edit')).status, 403);
+      await writer.syncPermissions(<String>['edit posts']);
+      expect((await user.get('/jwt/edit')).status, 200);
+      await writer.delete();
+      expect((await user.get('/jwt/edit')).status, 403);
+      expect((await admin.get('/jwtadmin/edit')).status, 403);
+    });
+
+    test('another isolate with revocation off: the ttl is the bound', () async {
+      Role reader = await Role.findOrCreate('reader');
+      await reader.givePermissionTo('edit posts');
+      await JwtUser(8).assignRole('reader');
+      // the cache of another isolate: this isolate can not reach it
+      JwtAuthDriver otherIsolate = JwtAuthDriver(
+        secret: SecretKey('k' * 32),
+        userCacheTtl: const Duration(milliseconds: 300),
+      );
+      String token = tokenOf('short', 8);
+      Future<bool> can() async {
+        Object? user = await otherIsolate.userFromToken(token, 'short');
+        return Gate.allows(user, 'edit posts');
+      }
+
+      expect(await can(), isTrue);
+      await reader.revokePermissionTo('edit posts');
+      expect(await can(), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(await can(), isFalse);
     });
   });
 }

@@ -395,6 +395,10 @@ class JwtAuthDriver extends AuthDriver implements UserCacheDriver {
     await _forget(id as Object, guard);
   }
 
+  /// true when [userCacheTtl] is set
+  @override
+  bool get cachesUsers => userCacheTtl != null;
+
   /// Drop the user [id] from [userCacheTtl]. With [revocation] on, on
   /// all isolates and servers that share [revocationStore]. With it
   /// off, only in this isolate: the other isolates keep the user until
