@@ -1,0 +1,258 @@
+import 'package:dox_orm/dox_orm.dart';
+
+import 'permission_tables.dart';
+import 'store.dart';
+
+/// Roles and permissions for a user model. Add it to the model:
+/// ```
+/// class User extends UserGenerator with HasRoles<User> {}
+///
+/// await user.assignRole('editor');
+/// await user.givePermissionTo('publish posts');
+/// await user.hasRole('editor'); // true
+/// await user.hasPermissionTo('edit posts'); // direct or through a role
+/// ```
+/// The rows of a user are kept with the table name of the model
+/// (`user_type`) and its primary key. So two user models, like `users`
+/// and `admins`, do not share roles, also when their ids are the same.
+///
+/// The first check loads the role and permission names of the user in
+/// one query and keeps them on this model. Later checks read them from
+/// memory. A write through this mixin clears them. A change made in
+/// another way (eg. `Role.givePermissionTo`, or another model of the same
+/// user) is seen after [forgetPermissions], or on a new model.
+///
+/// A name that is not in the database gives false in a check. In a write
+/// it throws [RoleNotFoundException] or [PermissionNotFoundException].
+mixin HasRoles<T> on Model<T> {
+  // ponytail: kept per model, no shared cache. Each new model (eg. each
+  // request) runs one query on its first check. Add an optional cache
+  // bridge package when that one query costs too much.
+  Future<_Grants>? _grants;
+
+  /// Gives this user the role [name].
+  /// ```
+  /// await user.assignRole('editor');
+  /// ```
+  Future<void> assignRole(String name) => _write(() async {
+    List<int> ids = await Store.ids(PermissionTables.roles, <String>[name]);
+    await Store.link(PermissionTables.userRoles, _owner, 'role_id', ids);
+  });
+
+  /// Takes the role [name] from this user.
+  Future<void> removeRole(String name) => _write(() async {
+    List<int> ids = await Store.ids(PermissionTables.roles, <String>[name]);
+    await Store.unlink(PermissionTables.userRoles, _owner, 'role_id', ids[0]);
+  });
+
+  /// Gives this user exactly the roles [names], and takes the others. It
+  /// runs in one transaction: when a name is not found, nothing changes.
+  /// ```
+  /// await user.syncRoles(<String>['editor', 'writer']);
+  /// ```
+  Future<void> syncRoles(List<String> names) => _write(() {
+    return Store.sync(
+      PermissionTables.userRoles,
+      _owner,
+      'role_id',
+      PermissionTables.roles,
+      names,
+    );
+  });
+
+  /// Gives this user the permission [name] directly (not through a role).
+  /// ```
+  /// await user.givePermissionTo('publish posts');
+  /// ```
+  Future<void> givePermissionTo(String name) => _write(() async {
+    List<int> ids = await Store.ids(PermissionTables.permissions, <String>[
+      name,
+    ]);
+    await Store.link(
+      PermissionTables.userPermissions,
+      _owner,
+      'permission_id',
+      ids,
+    );
+  });
+
+  /// Takes the direct permission [name] from this user. A permission
+  /// through a role stays.
+  Future<void> revokePermissionTo(String name) => _write(() async {
+    List<int> ids = await Store.ids(PermissionTables.permissions, <String>[
+      name,
+    ]);
+    await Store.unlink(
+      PermissionTables.userPermissions,
+      _owner,
+      'permission_id',
+      ids[0],
+    );
+  });
+
+  /// Gives this user exactly the direct permissions [names], and takes the
+  /// other direct ones. It runs in one transaction.
+  Future<void> syncPermissions(List<String> names) => _write(() {
+    return Store.sync(
+      PermissionTables.userPermissions,
+      _owner,
+      'permission_id',
+      PermissionTables.permissions,
+      names,
+    );
+  });
+
+  /// true when this user has the role [name].
+  /// ```
+  /// if (await user.hasRole('admin')) { ... }
+  /// ```
+  Future<bool> hasRole(String name) async {
+    return (await _load()).roles.contains(name);
+  }
+
+  /// true when this user has at least one of the roles [names].
+  Future<bool> hasAnyRole(List<String> names) async {
+    _Grants grants = await _load();
+    return names.any(grants.roles.contains);
+  }
+
+  /// true when this user has every role of [names]. An empty list gives
+  /// false.
+  Future<bool> hasAllRoles(List<String> names) async {
+    _Grants grants = await _load();
+    return names.isNotEmpty && names.every(grants.roles.contains);
+  }
+
+  /// The role names of this user.
+  Future<List<String>> roleNames() async => (await _load()).roles.toList();
+
+  /// true when this user has the permission [name], directly or through
+  /// one of its roles.
+  /// ```
+  /// if (await user.hasPermissionTo('edit posts')) { ... }
+  /// ```
+  Future<bool> hasPermissionTo(String name) async {
+    return (await _load()).all.contains(name);
+  }
+
+  /// true when this user has the permission [name] directly, not only
+  /// through a role.
+  Future<bool> hasDirectPermission(String name) async {
+    return (await _load()).direct.contains(name);
+  }
+
+  /// The permission names of this user: the direct ones and the ones of
+  /// its roles.
+  Future<List<String>> permissionNames() async => (await _load()).all.toList();
+
+  /// Clears the role and permission names kept on this model. The next
+  /// check loads them again.
+  void forgetPermissions() => _grants = null;
+
+  /// the key of this user in the pivot tables
+  Map<String, Object> get _owner {
+    Object? id = tempIdValue;
+    // MySQL finds 'abc' for 'abc ' even with the exact collation, so a
+    // write for one would change the rows of the other
+    if (id is String && id != id.trim()) {
+      throw ArgumentError.value(id, 'id', 'has a space at the start or end');
+    }
+    if (id is int || id is String) {
+      return <String, Object>{'user_type': tableName, 'user_id': id as Object};
+    }
+    throw StateError(
+      'Save the $runtimeType first: it needs an int or String id, not $id.',
+    );
+  }
+
+  Future<void> _write(Future<void> Function() body) async {
+    // cleared before and after: a check that starts during the write
+    // must not keep the old names
+    _grants = null;
+    try {
+      await body();
+    } finally {
+      _grants = null;
+    }
+  }
+
+  Future<_Grants> _load() {
+    Future<_Grants>? grants = _grants;
+    if (grants != null) return grants;
+    Object? id = tempIdValue;
+    if (id is! int && id is! String) return Future<_Grants>.value(_Grants());
+    Future<_Grants> loading = _Grants.load(tableName, id!);
+    _grants = loading;
+    // a failed load is not kept, so the next check tries again
+    loading.catchError((Object _) {
+      if (identical(_grants, loading)) _grants = null;
+      return _Grants();
+    });
+    return loading;
+  }
+}
+
+/// the names of one user
+class _Grants {
+  final Set<String> roles = <String>{};
+  final Set<String> direct = <String>{};
+  final Set<String> all = <String>{};
+
+  /// one query: the roles with their permissions, and the direct
+  /// permissions
+  static Future<_Grants> load(String type, Object id) async {
+    QueryBuilder<Map<String, dynamic>> viaRoles =
+        Store.table(PermissionTables.userRoles)
+            .selectRaw(
+              'user_roles.user_type AS owner_type, '
+              'user_roles.user_id AS owner_id, '
+              'roles.name AS role_name, permissions.name AS perm_name',
+            )
+            .join(PermissionTables.roles, 'roles.id', 'user_roles.role_id')
+            .leftJoin(
+              PermissionTables.rolePermissions,
+              'role_permissions.role_id',
+              'user_roles.role_id',
+            )
+            .leftJoin(
+              PermissionTables.permissions,
+              'permissions.id',
+              'role_permissions.permission_id',
+            )
+            .where('user_roles.user_type', type)
+            .where('user_roles.user_id', id);
+    QueryBuilder<Map<String, dynamic>> direct =
+        Store.table(PermissionTables.userPermissions)
+            .selectRaw(
+              'user_permissions.user_type AS owner_type, '
+              'user_permissions.user_id AS owner_id, '
+              'NULL AS role_name, permissions.name AS perm_name',
+            )
+            .join(
+              PermissionTables.permissions,
+              'permissions.id',
+              'user_permissions.permission_id',
+            )
+            .where('user_permissions.user_type', type)
+            .where('user_permissions.user_id', id);
+
+    // checked in Dart too: MySQL ignores spaces at the end ('abc ' finds
+    // 'abc'). The case is compared by the column collation, because a
+    // uuid comes back in lower case from Postgres.
+    String want = '$id'.toLowerCase();
+    _Grants grants = _Grants();
+    for (Map<String, dynamic> row in await viaRoles.unionAll(direct).get()) {
+      if (row['owner_type'] != type ||
+          '${row['owner_id']}'.toLowerCase() != want) {
+        continue;
+      }
+      Object? role = row['role_name'];
+      Object? perm = row['perm_name'];
+      if (role != null) grants.roles.add('$role');
+      if (perm == null) continue;
+      grants.all.add('$perm');
+      if (role == null) grants.direct.add('$perm');
+    }
+    return grants;
+  }
+}

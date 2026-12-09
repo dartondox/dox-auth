@@ -1,0 +1,23 @@
+name: dox_permission
+description: Roles and permissions in the database for dox_auth. Users get roles and permissions, and the Gate, Can and req.can() check them.
+version: 3.2.2
+repository: https://github.com/dartondox/dox-auth
+homepage: https://dartondox.dev
+
+environment:
+  sdk: ^3.13.0
+resolution: workspace
+
+dependencies:
+  dox_auth: ^3.2.2
+  dox_core: ^3.2.4
+  dox_orm: ^3.2.0
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.33.0
+
+# The `dox` CLI finds the commands of this package here
+# (`dox permission:table`).
+dox:
+  commands: package:dox_permission/commands.dart

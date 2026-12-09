@@ -10,7 +10,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # The access token tests run on SQLite, Postgres and MySQL.
+    # The access token and dox_permission tests run on SQLite, Postgres
+    # and MySQL.
     services:
       postgres:
         image: postgres:16
@@ -65,6 +66,9 @@ jobs:
         run: ci/check-versions.sh
       - name: Test dox_auth
         working-directory: packages/dox-auth
+        run: dart test
+      - name: Test dox_permission
+        working-directory: packages/dox-permission
         run: dart test
       # Takes the CI-only hooks block out again. It must not be published.
       - run: git checkout pubspec.yaml

@@ -5,6 +5,7 @@ The auth packages of [Dox](https://dartondox.dev), a web backend framework for D
 | Package | What it is |
 | --- | --- |
 | [`dox_auth`](packages/dox-auth) | Authentication with session, JWT and access token drivers. |
+| [`dox_permission`](packages/dox-permission) | Roles and permissions in the database, for the gates of `dox_auth`. |
 
 All packages share one version. Docs: [dartondox.dev](https://dartondox.dev).
 
@@ -21,5 +22,7 @@ the packages use their newest code, not pub.dev.
 
 ```bash
 cd packages/dox-auth
+dart test
+cd ../dox-permission
 dart test
 ```

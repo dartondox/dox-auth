@@ -1,0 +1,111 @@
+import 'package:dox_orm/dox_orm.dart';
+
+import 'permission_tables.dart';
+import 'permissions.dart';
+
+/// The queries of dox_permission. Not exported. Every value is bound,
+/// and every table and column name is a constant of this package.
+class Store {
+  static QueryBuilder<Map<String, dynamic>> table(String name) {
+    QueryBuilder<Map<String, dynamic>> q = QueryBuilder.table(name);
+    String? c = Permissions.connection;
+    return c == null ? q : q.withConnection(c);
+  }
+
+  static Future<R> transaction<R>(Future<R> Function() body) {
+    return QueryBuilder.transaction(body, connection: Permissions.connection);
+  }
+
+  static int toInt(Object? value) => int.parse('$value');
+
+  /// The ids of [names] in `roles` or `permissions` ([target]). It throws
+  /// [RoleNotFoundException] or [PermissionNotFoundException] when a name
+  /// is not there.
+  static Future<List<int>> ids(String target, List<String> names) async {
+    Set<String> wanted = names.toSet();
+    if (wanted.isEmpty) return <int>[];
+    List<Map<String, dynamic>> rows = await table(target)
+        .select(<String>['id', 'name'])
+        .whereIn('name', wanted)
+        .get();
+    Map<String, int> found = <String, int>{
+      for (Map<String, dynamic> row in rows) '${row['name']}': toInt(row['id']),
+    };
+    // compared in Dart too: a table made without the exact collation
+    // finds `Admin` for `admin` on MySQL
+    List<String> missing = <String>[
+      for (String name in wanted)
+        if (!found.containsKey(name)) name,
+    ];
+    if (missing.isNotEmpty) {
+      throw target == PermissionTables.roles
+          ? RoleNotFoundException(missing)
+          : PermissionNotFoundException(missing);
+    }
+    return <int>[for (String name in wanted) found[name]!];
+  }
+
+  /// The id of the row named [name], made when it is not there. Safe when
+  /// two calls make the same name at once.
+  static Future<int> findOrCreate(String target, String name) async {
+    // MySQL INSERT IGNORE would cut a longer name to the column size
+    if (name.isEmpty || name.length > 255) {
+      throw ArgumentError.value(name, 'name', 'needs 1 to 255 characters');
+    }
+    DateTime now = DateTime.now().toUtc();
+    await table(target).insertOrIgnore(<Map<String, dynamic>>[
+      <String, dynamic>{'name': name, 'created_at': now, 'updated_at': now},
+    ]);
+    return (await ids(target, <String>[name])).single;
+  }
+
+  /// Adds the rows of [owner] (eg. `{'role_id': 1}`) to each of [ids] in
+  /// [column] of [pivot]. A row that is there already stays.
+  static Future<void> link(
+    String pivot,
+    Map<String, Object> owner,
+    String column,
+    List<int> ids,
+  ) async {
+    if (ids.isEmpty) return;
+    await table(pivot).insertOrIgnore(<Map<String, dynamic>>[
+      for (int id in ids) <String, dynamic>{...owner, column: id},
+    ]);
+  }
+
+  static Future<void> unlink(
+    String pivot,
+    Map<String, Object> owner,
+    String column,
+    int id,
+  ) async {
+    await _own(pivot, owner).where(column, id).delete();
+  }
+
+  /// Sets the rows of [owner] in [pivot] to [names] exactly, in one
+  /// transaction. Nothing changes when a name is not found.
+  static Future<void> sync(
+    String pivot,
+    Map<String, Object> owner,
+    String column,
+    String target,
+    List<String> names,
+  ) {
+    return transaction(() async {
+      List<int> wanted = await ids(target, names);
+      await _own(pivot, owner).delete();
+      await link(pivot, owner, column, wanted);
+    });
+  }
+
+  static QueryBuilder<Map<String, dynamic>> _own(
+    String pivot,
+    Map<String, Object> owner,
+  ) {
+    QueryBuilder<Map<String, dynamic>> q = table(pivot);
+    for (MapEntry<String, Object> e in owner.entries) {
+      q = q.where(e.key, e.value);
+    }
+    return q;
+  }
+}

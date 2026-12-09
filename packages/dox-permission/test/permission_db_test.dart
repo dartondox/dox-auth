@@ -1,0 +1,364 @@
+// ignore_for_file: depend_on_referenced_packages
+import 'package:dox_auth/dox_auth.dart';
+import 'package:dox_core/dox_core.dart' hide Schema;
+import 'package:dox_orm/dox_orm.dart';
+import 'package:dox_permission/dox_permission.dart';
+import 'package:test/test.dart';
+
+import 'support.dart';
+
+void main() {
+  setUpAll(() {
+    Dox().initialize(AppConfig(appKey: 'k' * 32, totalIsolate: 1));
+    SqlQueryBuilder.initializeWithDatabaseConfig(dbConfig);
+  });
+
+  for (String connection in <String>['sqlite', 'postgres', 'mysql']) {
+    group(connection, skip: skipOf(connection), () => tests(connection));
+  }
+}
+
+/// the queries that [body] runs
+Future<int> queriesOf(Future<void> Function() body) async {
+  int count = 0;
+  void onQuery(QueryEvent e) => count++;
+  SqlQueryBuilder().listen(onQuery);
+  try {
+    await body();
+  } finally {
+    SqlQueryBuilder().removeListener(onQuery);
+  }
+  return count;
+}
+
+void tests(String connection) {
+  setUpAll(() => remakeTables(connection));
+
+  setUp(() async {
+    Gate.flush();
+    Permissions.register(connection: connection);
+    await emptyTables(connection);
+    for (String name in <String>['edit posts', 'delete posts', 'publish']) {
+      await Permission.findOrCreate(name);
+    }
+    Role editor = await Role.findOrCreate('editor');
+    await editor.syncPermissions(<String>['edit posts', 'delete posts']);
+    await Role.findOrCreate('admin');
+  });
+
+  tearDownAll(Gate.flush);
+
+  test('a permission directly or through a role', () async {
+    TestUser user = TestUser(1);
+    await user.assignRole('editor');
+    await user.givePermissionTo('publish');
+
+    expect(await user.hasPermissionTo('edit posts'), isTrue);
+    expect(await user.hasPermissionTo('publish'), isTrue);
+    expect(await user.hasDirectPermission('publish'), isTrue);
+    expect(await user.hasDirectPermission('edit posts'), isFalse);
+    expect(await user.hasPermissionTo('nope'), isFalse);
+    expect((await user.permissionNames())..sort(), <String>[
+      'delete posts',
+      'edit posts',
+      'publish',
+    ]);
+    expect(await user.roleNames(), <String>['editor']);
+
+    // a fresh model reads the same from the database
+    expect(await TestUser(1).hasPermissionTo('delete posts'), isTrue);
+  });
+
+  test('two user types with the same id do not share rows', () async {
+    await TestUser(1).assignRole('admin');
+    await TestUser(1).givePermissionTo('publish');
+    TestAdmin admin = TestAdmin(1);
+    expect(await admin.hasRole('admin'), isFalse);
+    expect(await admin.hasPermissionTo('publish'), isFalse);
+    expect(await admin.roleNames(), isEmpty);
+
+    await admin.assignRole('editor');
+    expect(await TestUser(1).hasRole('editor'), isFalse);
+    expect(await TestAdmin(1).hasRole('editor'), isTrue);
+    expect(await TestUser(2).roleNames(), isEmpty);
+  });
+
+  test('hasRole, hasAnyRole and hasAllRoles', () async {
+    TestUser user = TestUser(1);
+    await user.assignRole('editor');
+    expect(await user.hasRole('editor'), isTrue);
+    expect(await user.hasRole('admin'), isFalse);
+    expect(await user.hasAnyRole(<String>['admin', 'editor']), isTrue);
+    expect(await user.hasAnyRole(<String>['admin']), isFalse);
+    expect(await user.hasAllRoles(<String>['admin', 'editor']), isFalse);
+    expect(await user.hasAllRoles(<String>['editor']), isTrue);
+    expect(await user.hasAllRoles(<String>[]), isFalse);
+  });
+
+  test('removeRole and revokePermissionTo', () async {
+    TestUser user = TestUser(1);
+    await user.assignRole('editor');
+    await user.assignRole('editor'); // twice is fine
+    await user.givePermissionTo('publish');
+    await user.givePermissionTo('publish');
+    await user.removeRole('editor');
+    await user.revokePermissionTo('publish');
+    expect(await user.roleNames(), isEmpty);
+    expect(await user.permissionNames(), isEmpty);
+  });
+
+  test('sync sets the exact list', () async {
+    TestUser user = TestUser(1);
+    await user.syncRoles(<String>['editor', 'admin']);
+    expect((await user.roleNames())..sort(), <String>['admin', 'editor']);
+    await user.syncRoles(<String>['admin']);
+    expect(await user.roleNames(), <String>['admin']);
+    await user.syncRoles(<String>[]);
+    expect(await user.roleNames(), isEmpty);
+
+    await user.syncPermissions(<String>['publish', 'edit posts']);
+    expect(await user.hasDirectPermission('edit posts'), isTrue);
+    await user.syncPermissions(<String>['publish']);
+    expect(await user.permissionNames(), <String>['publish']);
+  });
+
+  test('an unknown name throws and changes nothing', () async {
+    TestUser user = TestUser(1);
+    await user.assignRole('editor');
+    await expectLater(
+      user.assignRole('nope'),
+      throwsA(
+        isA<RoleNotFoundException>().having(
+          (RoleNotFoundException e) => e.names,
+          'names',
+          <String>['nope'],
+        ),
+      ),
+    );
+    await expectLater(
+      user.syncRoles(<String>['admin', 'nope']),
+      throwsA(isA<RoleNotFoundException>()),
+    );
+    expect(await user.roleNames(), <String>['editor']);
+    await expectLater(
+      user.givePermissionTo('nope'),
+      throwsA(isA<PermissionNotFoundException>()),
+    );
+    await expectLater(
+      user.syncPermissions(<String>['publish', 'nope']),
+      throwsA(isA<PermissionNotFoundException>()),
+    );
+    expect(await user.hasDirectPermission('publish'), isFalse);
+    await expectLater(
+      user.removeRole('nope'),
+      throwsA(isA<RoleNotFoundException>()),
+    );
+    await expectLater(
+      Role.findByName('nope'),
+      throwsA(isA<RoleNotFoundException>()),
+    );
+    // nothing was made
+    expect(await countRows(connection, 'roles'), 2);
+    expect(await countRows(connection, 'permissions'), 3);
+  });
+
+  test('names are exact: Admin is not admin', () async {
+    await expectLater(
+      Role.findByName('Admin'),
+      throwsA(isA<RoleNotFoundException>()),
+    );
+    Role upper = await Role.findOrCreate('Admin');
+    Role lower = await Role.findByName('admin');
+    expect(upper.id, isNot(lower.id));
+    TestUser user = TestUser(1);
+    await user.assignRole('Admin');
+    expect(await user.hasRole('admin'), isFalse);
+    expect(await user.hasRole('Admin'), isTrue);
+  });
+
+  test('the first check runs one query, later checks none', () async {
+    TestUser user = TestUser(1);
+    await user.assignRole('editor');
+    await user.givePermissionTo('publish');
+    expect(
+      await queriesOf(() async {
+        await user.hasPermissionTo('edit posts');
+      }),
+      1,
+    );
+    expect(
+      await queriesOf(() async {
+        await user.hasPermissionTo('publish');
+        await user.hasRole('editor');
+        await user.hasDirectPermission('publish');
+        await user.permissionNames();
+      }),
+      0,
+    );
+  });
+
+  test('a write through the mixin resets the kept names', () async {
+    TestUser user = TestUser(1);
+    expect(await user.hasRole('editor'), isFalse);
+    await user.assignRole('editor');
+    expect(await user.hasRole('editor'), isTrue);
+    expect(await user.hasPermissionTo('publish'), isFalse);
+    await user.givePermissionTo('publish');
+    expect(await user.hasPermissionTo('publish'), isTrue);
+    await user.syncRoles(<String>[]);
+    expect(await user.hasPermissionTo('edit posts'), isFalse);
+
+    // a write in another way is seen after forgetPermissions
+    await TestUser(1).assignRole('admin');
+    expect(await user.hasRole('admin'), isFalse);
+    user.forgetPermissions();
+    expect(await user.hasRole('admin'), isTrue);
+  });
+
+  test('a role: give, revoke, sync and list permissions', () async {
+    Role admin = await Role.findByName('admin');
+    expect(await admin.permissionNames(), isEmpty);
+    await admin.givePermissionTo('publish');
+    expect(await admin.hasPermissionTo('publish'), isTrue);
+    await admin.syncPermissions(<String>['edit posts', 'delete posts']);
+    expect(await admin.hasPermissionTo('publish'), isFalse);
+    expect((await admin.permissionNames())..sort(), <String>[
+      'delete posts',
+      'edit posts',
+    ]);
+    await admin.revokePermissionTo('edit posts');
+    expect(await admin.permissionNames(), <String>['delete posts']);
+    await expectLater(
+      admin.givePermissionTo('nope'),
+      throwsA(isA<PermissionNotFoundException>()),
+    );
+    await expectLater(
+      admin.syncPermissions(<String>['nope']),
+      throwsA(isA<PermissionNotFoundException>()),
+    );
+    expect(await admin.permissionNames(), <String>['delete posts']);
+  });
+
+  test('findOrCreate twice gives the same row', () async {
+    Role a = await Role.findOrCreate('writer');
+    Role b = await Role.findOrCreate('writer');
+    expect(a.id, b.id);
+    expect(a.name, 'writer');
+    Permission p = await Permission.findOrCreate('publish');
+    expect((await Permission.findByName('publish')).id, p.id);
+    expect(() => Role.findOrCreate(''), throwsArgumentError);
+    expect(() => Role.findOrCreate('x' * 256), throwsArgumentError);
+  });
+
+  test('deleting a role or permission removes its rows', () async {
+    TestUser user = TestUser(1);
+    await user.assignRole('editor');
+    await user.givePermissionTo('publish');
+    await (await Role.findByName('editor')).delete();
+    await (await Permission.findByName('publish')).delete();
+    user.forgetPermissions();
+    expect(await user.roleNames(), isEmpty);
+    expect(await user.permissionNames(), isEmpty);
+    expect(await countRows(connection, 'role_permissions'), 0);
+  });
+
+  test('a user with no id: checks are false, writes throw', () async {
+    TestUser user = TestUser();
+    expect(await user.hasPermissionTo('publish'), isFalse);
+    expect(await user.hasRole('editor'), isFalse);
+    expect(() => user.assignRole('editor'), throwsStateError);
+  });
+
+  test('the gate hook allows a permission, else the gates decide', () async {
+    TestUser user = TestUser(1);
+    await user.assignRole('editor');
+    Gate.define('edit posts', (TestUser u, _) => false);
+    Gate.define('archive', (TestUser u, _) => true);
+    expect(await Gate.allows(user, 'edit posts'), isTrue);
+    expect(await Gate.allows(user, 'publish'), isFalse);
+    expect(await Gate.allows(user, 'archive'), isTrue);
+    expect(await Gate.allows(TestAdmin(1), 'edit posts'), isFalse);
+    expect(await Gate.allows(PlainUser(1), 'edit posts'), isFalse);
+    expect(await Gate.allows(null, 'edit posts'), isFalse);
+  });
+
+  test('register twice: one hook runs', () async {
+    Permissions.register(connection: connection);
+    Permissions.register(connection: connection);
+    TestUser user = TestUser(1);
+    await user.givePermissionTo('publish');
+    expect(await Gate.allows(user, 'publish'), isTrue);
+    expect(user.checks, 1);
+    expect(await Gate.allows(user, 'nope'), isFalse);
+    expect(user.checks, 2);
+  });
+
+  group('text ids', () {
+    setUpAll(() => remakeTables(connection, stringIds: true));
+    tearDownAll(() => remakeTables(connection));
+
+    test('ABC is not abc', () async {
+      await TestUser('ABC').assignRole('editor');
+      expect(await TestUser('ABC').hasRole('editor'), isTrue);
+      expect(await TestUser('abc').hasRole('editor'), isFalse);
+      expect(await TestUser('ABC ').hasRole('editor'), isFalse);
+      expect(() => TestUser('ABC ').syncRoles(<String>[]), throwsArgumentError);
+      await TestUser('abc').syncRoles(<String>[]);
+      expect(await TestUser('ABC').hasRole('editor'), isTrue);
+    });
+  });
+
+  group('users table', () {
+    const String usersTable = 'test_perm_users';
+    Schema schema() => Schema(SqlQueryBuilder().getDBDriver(connection));
+
+    setUpAll(() async {
+      await PermissionTables.down(schema());
+      await schema().dropIfExists(usersTable);
+      await schema().create(usersTable, (Table t) => t.id());
+      await PermissionTables.up(schema(), usersTable: usersTable);
+    });
+    tearDownAll(() async {
+      await PermissionTables.down(schema());
+      await schema().dropIfExists(usersTable);
+      await remakeTables(connection);
+    });
+
+    test('a deleted user loses its rows', () async {
+      await QueryBuilder.table(usersTable)
+          .withConnection(connection)
+          .insert(<String, dynamic>{'id': 7});
+      await TestUser(7).assignRole('editor');
+      await TestUser(7).givePermissionTo('publish');
+      await QueryBuilder.table(usersTable)
+          .withConnection(connection)
+          .where('id', 7)
+          .delete();
+      expect(await TestUser(7).roleNames(), isEmpty);
+      expect(await TestUser(7).permissionNames(), isEmpty);
+    });
+  });
+
+  group('uuid ids', () {
+    setUpAll(() => remakeTables(connection, uuidIds: true));
+    tearDownAll(() => remakeTables(connection));
+
+    test('a uuid user', () async {
+      String id = '0b6f8f4e-5d0f-4f7e-9a51-3b1c2d4e5f60';
+      await TestUser(id).assignRole('editor');
+      expect(await TestUser(id).hasPermissionTo('edit posts'), isTrue);
+      expect(
+        await TestUser('1b6f8f4e-5d0f-4f7e-9a51-3b1c2d4e5f60').roleNames(),
+        isEmpty,
+      );
+    });
+  });
+}
+
+/// the rows of [table], by plain SQL
+Future<int> countRows(String connection, String table) async {
+  List<Map<String, dynamic>> rows = await SqlQueryBuilder()
+      .getDBDriver(connection)
+      .query('SELECT COUNT(*) AS c FROM $table');
+  return int.parse('${rows.single.values.first}');
+}

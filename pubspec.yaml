@@ -11,3 +11,4 @@ environment:
 # and writes one pubspec.lock.
 workspace:
   - packages/dox-auth
+  - packages/dox-permission
