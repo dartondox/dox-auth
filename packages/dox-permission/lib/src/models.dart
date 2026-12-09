@@ -69,37 +69,15 @@ class Role extends _Named<Role> {
     await _forgetLater(await _cachedUsers());
   }
 
-  /// the (user table, id) of each user of this role, when a guard keeps
-  /// users in a cache. Else none, with no query.
-  Future<List<(String, Object)>> _cachedUsers() async {
-    if (!Auth.hasUserCache) return const <(String, Object)>[];
-    try {
-      List<Map<String, dynamic>> rows = await Store.table(
-        PermissionTables.userRoles,
-      ).select(<String>['user_type', 'user_id']).where('role_id', _id).get();
-      return <(String, Object)>[
-        for (Map<String, dynamic> row in rows)
-          if (row['user_id'] != null)
-            ('${row['user_type']}', row['user_id'] as Object),
-      ];
-    } catch (error, stackTrace) {
-      // the write is done: a failed read must not throw after it
-      AuthDriver.reportError(error, stackTrace);
-      return const <(String, Object)>[];
-    }
-  }
-
-  /// drops [users] from the user cache after the commit
-  static Future<void> _forgetLater(List<(String, Object)> users) async {
-    if (users.isEmpty) return;
-    await QueryBuilder.afterCommit(() async {
-      // ponytail: one cache write per user of the role, so a role with
-      // many users costs many writes. Upgrade: one "fresh after" key per
-      // role, read by the auth check of each user.
-      for ((String, Object) user in users) {
-        await Auth.forgetCachedUserById(user.$1, user.$2);
-      }
-    }, connection: Permissions.connection);
+  /// the users of this role, when a guard keeps users in a cache
+  Future<Set<(String, Object)>> _cachedUsers() {
+    return _usersOf(
+      () => <QueryBuilder<Map<String, dynamic>>>[
+        Store.table(PermissionTables.userRoles)
+            .select(<String>['user_type', 'user_id'])
+            .where('role_id', _id),
+      ],
+    );
   }
 
   /// Deletes the role. Its users lose it, and leave the user cache.
@@ -113,7 +91,7 @@ class Role extends _Named<Role> {
   Future<int> _deleteRole(Future<int> Function() delete) async {
     if (id == null) return delete();
     // read before the delete: the foreign key removes the rows
-    List<(String, Object)> users = await _cachedUsers();
+    Set<(String, Object)> users = await _cachedUsers();
     int count = await delete();
     if (count > 0) await _forgetLater(users);
     return count;
@@ -226,6 +204,73 @@ class Permission extends _Named<Permission> {
     await Store.findOrCreate(PermissionTables.permissions, name);
     return findByName(name);
   }
+
+  /// Deletes the permission. Its roles and users lose it. The users that
+  /// had it (directly or through a role) leave the auth user cache after
+  /// the commit, like after a `Role` change.
+  @override
+  Future<int> delete() => _deletePermission(super.delete);
+
+  /// Deletes the permission, like [delete].
+  @override
+  Future<int> forceDelete() => _deletePermission(super.forceDelete);
+
+  Future<int> _deletePermission(Future<int> Function() delete) async {
+    if (id == null) return delete();
+    // read before the delete: the foreign keys remove the rows
+    Set<(String, Object)> users = await _usersOf(
+      () => <QueryBuilder<Map<String, dynamic>>>[
+        Store.table(PermissionTables.userPermissions)
+            .select(<String>['user_type', 'user_id'])
+            .where('permission_id', _id),
+        Store.table(PermissionTables.userRoles)
+            .select(<String>['user_roles.user_type', 'user_roles.user_id'])
+            .join(
+              PermissionTables.rolePermissions,
+              'role_permissions.role_id',
+              'user_roles.role_id',
+            )
+            .where('role_permissions.permission_id', _id),
+      ],
+    );
+    int count = await delete();
+    if (count > 0) await _forgetLater(users);
+    return count;
+  }
+}
+
+/// The (user table, id) of the users that [queries] find, each once,
+/// when a guard keeps users in a cache. Else none, and no query runs.
+/// A failed read is reported, not thrown: it runs around a write.
+Future<Set<(String, Object)>> _usersOf(
+  List<QueryBuilder<Map<String, dynamic>>> Function() queries,
+) async {
+  Set<(String, Object)> users = <(String, Object)>{};
+  if (!Auth.hasUserCache) return users;
+  try {
+    for (QueryBuilder<Map<String, dynamic>> query in queries()) {
+      for (Map<String, dynamic> row in await query.get()) {
+        Object? id = row['user_id'];
+        if (id != null) users.add(('${row['user_type']}', id));
+      }
+    }
+  } catch (error, stackTrace) {
+    AuthDriver.reportError(error, stackTrace);
+  }
+  return users;
+}
+
+/// drops [users] from the user cache after the commit
+Future<void> _forgetLater(Set<(String, Object)> users) async {
+  if (users.isEmpty) return;
+  await QueryBuilder.afterCommit(() async {
+    // ponytail: one cache write per user, so a role or permission with
+    // many users costs many writes. Upgrade: one "fresh after" key per
+    // role, read by the auth check of each user.
+    for ((String, Object) user in users) {
+      await Auth.forgetCachedUserById(user.$1, user.$2);
+    }
+  }, connection: Permissions.connection);
 }
 
 /// a row with `id`, `name` and timestamps

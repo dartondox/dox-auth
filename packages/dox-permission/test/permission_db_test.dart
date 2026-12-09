@@ -393,6 +393,30 @@ void tests(String connection) {
       expect(await revokeAndGive(), plain + 2);
     });
 
+    test('a permission delete runs no user query without a cache', () async {
+      await TestUser(1).assignRole('editor');
+      await TestUser(2).givePermissionTo('publish');
+      Future<int> deleteOne(String name) async {
+        Permission p = await Permission.findOrCreate(name);
+        await TestUser(2).givePermissionTo(name);
+        return queriesOf(() async {
+          await p.delete();
+        });
+      }
+
+      int plain = await deleteOne('one');
+      useGuard(JwtAuthDriver(secret: SecretKey('k' * 32)));
+      expect(await deleteOne('two'), plain);
+      useGuard(
+        JwtAuthDriver(
+          secret: SecretKey('k' * 32),
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      // the direct users, and the users through a role
+      expect(await deleteOne('three'), plain + 2);
+    });
+
     test('a store error is reported, the role write stays', () async {
       RecordingHandler handler = RecordingHandler();
       Dox().config = AppConfig(appKey: 'k' * 32, exceptionHandler: handler);

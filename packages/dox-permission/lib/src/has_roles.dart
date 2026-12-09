@@ -35,7 +35,8 @@ import 'store.dart';
 ///
 /// A `Role` change (eg. `Role.givePermissionTo`, or a delete of the
 /// role) drops every user of the role from the user cache in the same
-/// way (see `Role.forgetCachedUsers`). A model that the app already
+/// way (see `Role.forgetCachedUsers`). A delete of a `Permission` drops
+/// every user that had it, directly or through a role. A model that the app already
 /// holds sees it after [forgetPermissions], or on a new model.
 ///
 /// The cache key is the id as it was stored when the user logged in.

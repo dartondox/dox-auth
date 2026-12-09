@@ -78,6 +78,11 @@ class RoleRouter extends Router {
         HasRole('admin'),
         (DoxRequest r) => 'ok',
       ]);
+      Route.get('$guard/archive', <dynamic>[
+        AuthMiddleware(guard: guard),
+        const Can('archive'),
+        (DoxRequest r) => 'ok',
+      ]);
       Route.get('$guard/edit', <dynamic>[
         AuthMiddleware(guard: guard),
         const Can('edit posts'),
@@ -276,6 +281,28 @@ void main() {
       await writer.delete();
       expect((await user.get('/jwt/edit')).status, 403);
       expect((await admin.get('/jwtadmin/edit')).status, 403);
+    });
+
+    test('a deleted permission drops its users at once', () async {
+      Permission archive = await Permission.findOrCreate('archive');
+      Role archivist = await Role.findOrCreate('archivist');
+      await archivist.givePermissionTo('archive');
+      await JwtUser(9).givePermissionTo('archive'); // direct
+      await JwtUser(10).assignRole('archivist'); // through a role
+      await JwtAdmin(10).assignRole('archivist'); // another user type
+      DoxTestClient direct = client.withToken(tokenOf('jwt', 9));
+      DoxTestClient viaRole = client.withToken(tokenOf('jwt', 10));
+      DoxTestClient admin = client.withToken(tokenOf('jwtadmin', 10));
+      for (DoxTestClient c in <DoxTestClient>[direct, viaRole]) {
+        expect((await c.get('/jwt/archive')).status, 200);
+      }
+      expect((await admin.get('/jwtadmin/archive')).status, 200);
+
+      expect(await archive.delete(), 1);
+      for (DoxTestClient c in <DoxTestClient>[direct, viaRole]) {
+        expect((await c.get('/jwt/archive')).status, 403);
+      }
+      expect((await admin.get('/jwtadmin/archive')).status, 403);
     });
 
     test('another isolate with revocation off: the ttl is the bound', () async {
