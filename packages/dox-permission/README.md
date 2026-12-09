@@ -232,7 +232,7 @@ With `JwtAuthDriver(userCacheTtl: ...)`, requests share one user model for that 
 
 ## Documentation
 
-- [Roles and permissions](https://dartondox.dev/latest/security/roles-and-permissions/)
+- [Roles and permissions](https://dartondox.dev/latest/packages/permission/)
 - [Authorization](https://dartondox.dev/latest/security/authorization/)
 - [API reference](https://pub.dev/documentation/dox_permission/latest/)
 

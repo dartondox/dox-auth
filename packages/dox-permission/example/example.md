@@ -2,7 +2,7 @@
 
 Roles and permissions for a Dox app: the tables, a provider, the user model,
 a seeder and routes. The full guide is on
-[dartondox.dev](https://dartondox.dev/latest/security/roles-and-permissions/).
+[dartondox.dev](https://dartondox.dev/latest/packages/permission/).
 
 ## 1. The tables
 
