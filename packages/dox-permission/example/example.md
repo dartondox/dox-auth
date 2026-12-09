@@ -1,6 +1,18 @@
 # dox_permission example
 
-## 1. The provider and the tables
+Roles and permissions for a Dox app: the tables, a provider, the user model,
+a seeder and routes. The full guide is on
+[dartondox.dev](https://dartondox.dev/latest/security/roles-and-permissions/).
+
+## 1. The tables
+
+```bash
+dart pub add dox_permission
+dox permission:table --users-table=users
+dox migrate
+```
+
+## 2. The provider
 
 ```dart title="lib/providers/permission_provider.dart"
 import 'package:dox_permission/dox_permission.dart';
@@ -8,21 +20,18 @@ import 'package:dox_permission/dox_permission.dart';
 class AppPermissionProvider extends PermissionProvider {}
 ```
 
-```bash
-dox permission:table
-dox migrate
-```
+Dox finds the provider by itself. Run `dart run build_runner build`.
 
-## 2. The user model
+## 3. The user model
 
 ```dart title="lib/app/models/user/user.model.dart"
 @DoxModel()
 class User extends UserGenerator with HasRoles<User> {}
 ```
 
-## 3. Roles and permissions
+## 4. Roles and permissions
 
-```dart title="db/seeders/permission_seeder.dart"
+```dart title="db/seeders/permission.seeder.dart"
 await Permission.findOrCreate('edit posts');
 await Permission.findOrCreate('delete posts');
 
@@ -32,31 +41,32 @@ await Role.findOrCreate('admin');
 
 User user = (await User().find(1))!;
 await user.assignRole('editor');
+await user.hasPermissionTo('edit posts'); // true, through the role
 ```
 
-## 4. Routes
+## 5. Routes
 
 ```dart title="lib/routes/api.dart"
-Route.put('posts/{id}', <dynamic>[
+Route.put('/posts/{id}', <dynamic>[
   AuthMiddleware(),
-  const Can('edit posts'),
+  Can('edit posts'),
   postController.update,
 ]);
 
-Route.get('admin', <dynamic>[
+Route.get('/admin', <dynamic>[
   AuthMiddleware(),
   HasRole('admin'),
   adminController.index,
 ]);
 
-Route.get('staff', <dynamic>[
+Route.get('/staff', <dynamic>[
   AuthMiddleware(),
   HasRole.any(<String>['admin', 'editor']),
   staffController.index,
 ]);
 ```
 
-In a controller:
+## 6. A controller
 
 ```dart
 if (await req.hasRole('admin')) { ... }

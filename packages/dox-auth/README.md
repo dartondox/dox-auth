@@ -100,7 +100,7 @@ Route.get('/login', <dynamic>[GuestMiddleware(redirectTo: '/dashboard'), pageCon
 - `GuestMiddleware` lets only guests through, for login and register pages.
 - More than one guard, like `web` and `admin`, each with its own driver and user model.
 - The user is loaded from the database on each request with `dox_orm`.
-- Gates and policies for authorization, with the `Can` middleware and `req.can`.
+- Gates and policies for authorization, with the `Can` middleware and `req.can`. For roles and permissions in the database, add [`dox_permission`](https://pub.dev/packages/dox_permission).
 
 Things to know: a token expires after 1 hour by default. Change it with `expiresIn`.
 There is no server list of tokens by default, so you can not cancel one token. Turn on revocation for that (see below).
@@ -124,6 +124,7 @@ await Auth().forgetUser(id);       // drop the user from `userCacheTtl`, eg. aft
 ```
 
 - With revocation off, these three methods throw a `StateError`, so no one thinks a token is revoked when it is not.
+- `await Auth.forgetCachedUser(user)` takes the user model. It drops the user from the `userCacheTtl` cache of every guard with the same users table. It does not throw. With revocation off, it reaches only the isolate that calls it. Call it after you change data that is kept on the user, like its roles.
 - `Auth().logout(req)` is the session logout, like in 3.0.2. On a JWT guard it throws. For a JWT, use `revokeToken`.
 - A revoked token stays on the deny-list only until it expires.
 - `revokeAllTokens` keeps tokens made after the call. A token made in the same second as the call also still works.
@@ -439,6 +440,7 @@ More:
 - A check gives a `bool` or a `GateResponse`. `GateResponse.deny('Why')` sets the message of the 403.
 - `Gate.before((User user, String ability) => user.isAdmin ? true : null)` decides before every check. `Gate.after` sees every answer, eg. to log it.
 - `Gate.any` and `Gate.all` check a list of abilities.
+- `Gate.fallback((User user, String ability) => ...)` answers for an ability that no gate and no policy (of any model) has. True allows. It runs only when every `Gate.before` hook gave null, and never for a guest. [`dox_permission`](https://pub.dev/packages/dox_permission) uses it for roles and permissions in the database.
 - A guest is denied, unless the user type is nullable, like `(User? user, Post post)`.
 - Gates and policies are kept per isolate. Dox runs many isolates, so register them in a `DoxProvider` `setup()`. It runs in every isolate.
 
