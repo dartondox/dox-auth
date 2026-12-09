@@ -205,8 +205,9 @@ setUp(() {
 
 - Same name as a gate or a policy ability: the gate or the policy decides, and the permission is not asked. This is true for a policy of any model. Give permissions names like `edit posts`, not `update`.
 - A user model keeps its names after the first check. A write through that model clears them. After a change to a role, call `user.forgetPermissions()` on a model that was already checked.
-- `JwtAuthDriver(userCacheTtl: ...)`: a write through the user model drops the user from the cache (all isolates with `revocation: true`, else only this isolate). A change to a role does not. Call `await Auth.forgetCachedUser(user)` for each user of the role, or the users keep the old permissions until `userCacheTtl` ends.
-- `Auth.forgetCachedUser` finds the user by the id as it was stored at login. When your id can differ in case (an upper-case uuid from a URL), load the user first and change that model.
+- `JwtAuthDriver(userCacheTtl: ...)`: each change through this package (a write on a user, a change to the permissions of a role, a delete of a role or a permission) drops the users that it changes from the cache. Set `revocation: true` on the driver. With it off, only this isolate drops them, and the others see the change after `userCacheTtl`.
+- After a change to the tables by hand (SQL), call `await role.forgetCachedUsers()`. It drops every user of the role from the cache.
+- The cache finds a user by the id as it was stored at login. When your id can differ in case (an upper-case uuid from a URL), load the user first and change that model.
 - `user.delete()` and `user.forceDelete()` remove the role rows of the user. A soft delete keeps them. A query delete (`User().where(...).delete()`) does not remove them: use `--users-table`, or delete through the model. Else a new user with the same id gets the old roles.
 - A model that overrides `delete()` or `forceDelete()` must call `super`.
 - The rows of a user use the table name of the model. If you rename the users table, the users lose their roles.

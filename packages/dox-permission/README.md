@@ -213,8 +213,9 @@ The first check of a user model reads its role and permission names in one query
 
 With `JwtAuthDriver(userCacheTtl: ...)`, requests share one user model for that time:
 
-- A write through the user model also calls `Auth.forgetCachedUser(user)` after the commit. With `revocation: true` the next request on every isolate loads the user again. With revocation off, only the isolate of the write does. The others see the change after `userCacheTtl`.
-- After a change to a role, the users of the role keep the old permissions until `userCacheTtl` ends. To end them at once, call `Auth.forgetCachedUser(user)` for each user of the role.
+- Each change through this package drops the users that it changes from that cache, after the commit. This is true for a write through the user model, a change to the permissions of a role, and a delete of a role or a permission.
+- With `revocation: true`, the next request on every isolate and server loads these users again. With revocation off, only the isolate of the change does. The others see the change after `userCacheTtl`. So turn on `revocation`.
+- `await role.forgetCachedUsers()` drops every user of the role from the cache. Call it after you change the tables by hand, for example in SQL. It does not throw.
 - The cache key is the user id as it was stored at login. When the id you have can differ in case, like an upper-case uuid from a URL, load the user first and change that model.
 
 ### Delete a user
