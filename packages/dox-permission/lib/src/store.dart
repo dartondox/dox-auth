@@ -22,6 +22,7 @@ class Store {
   /// [RoleNotFoundException] or [PermissionNotFoundException] when a name
   /// is not there.
   static Future<List<int>> ids(String target, List<String> names) async {
+    names.forEach(checkName);
     Set<String> wanted = names.toSet();
     if (wanted.isEmpty) return <int>[];
     List<Map<String, dynamic>> rows = await table(target)
@@ -48,15 +49,27 @@ class Store {
   /// The id of the row named [name], made when it is not there. Safe when
   /// two calls make the same name at once.
   static Future<int> findOrCreate(String target, String name) async {
-    // MySQL INSERT IGNORE would cut a longer name to the column size
-    if (name.isEmpty || name.length > 255) {
-      throw ArgumentError.value(name, 'name', 'needs 1 to 255 characters');
-    }
+    checkName(name);
     DateTime now = DateTime.now().toUtc();
     await table(target).insertOrIgnore(<Map<String, dynamic>>[
       <String, dynamic>{'name': name, 'created_at': now, 'updated_at': now},
     ]);
     return (await ids(target, <String>[name])).single;
+  }
+
+  /// Every name that a write or a create uses comes here first. It
+  /// throws [ArgumentError] for an empty name, a name with a space at
+  /// the start or end (MySQL finds `admin` for `admin `, the others make
+  /// a second role), or a name longer than the column (MySQL INSERT
+  /// IGNORE would cut it).
+  static void checkName(String name) {
+    if (name.isEmpty || name.length > 255 || name != name.trim()) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        'needs 1 to 255 characters, with no space at the start or end',
+      );
+    }
   }
 
   /// Adds the rows of [owner] (eg. `{'role_id': 1}`) to each of [ids] in
@@ -84,6 +97,10 @@ class Store {
 
   /// Sets the rows of [owner] in [pivot] to [names] exactly, in one
   /// transaction. Nothing changes when a name is not found.
+  // ponytail: two syncs of the same owner at once can end with the rows
+  // of both (Postgres READ COMMITTED: each delete misses the other's new
+  // rows). Lock the owner first (eg. SELECT ... FOR UPDATE on the user
+  // row) if apps sync one user from two requests at once.
   static Future<void> sync(
     String pivot,
     Map<String, Object> owner,

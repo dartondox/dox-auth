@@ -71,8 +71,12 @@ class PermissionTables {
         t.string('user_type').collation(_exact);
         if (uuidIds) {
           t.uuid('user_id');
-        } else if (stringIds) {
+        } else if (stringIds && usersTable == null) {
           t.string('user_id').collation(_exact);
+        } else if (stringIds) {
+          // the foreign key needs the collation of the users key on
+          // MySQL. Reads stay exact: HasRoles checks the id in Dart.
+          t.string('user_id');
         } else {
           t.unsignedBigInteger('user_id');
         }

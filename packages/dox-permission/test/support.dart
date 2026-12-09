@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dox_auth/dox_auth.dart';
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_permission/dox_permission.dart';
 
@@ -81,6 +82,41 @@ class PlainUser extends Model<PlainUser> {
 
   @override
   String get tableName => 'users';
+}
+
+/// A user model that `JwtAuthDriver` loads with [find]. Each find gives
+/// a new model, like a database read.
+class JwtUser extends Model<JwtUser> with HasRoles<JwtUser> {
+  JwtUser([int? id]) {
+    tempIdValue = id;
+  }
+
+  @override
+  String get tableName => 'users';
+
+  @override
+  Map<String, dynamic> convertToMap(dynamic i) => <String, dynamic>{
+    'id': tempIdValue,
+  };
+
+  @override
+  Future<JwtUser?> find(dynamic arg1, [dynamic arg2]) async {
+    return arg1 is int ? JwtUser(arg1) : null;
+  }
+}
+
+class Post {
+  final int userId;
+
+  Post(this.userId);
+}
+
+/// only the owner may update
+class PostPolicy extends Policy<TestUser, Post> {
+  bool update(TestUser user, Post post) => post.userId == user.tempIdValue;
+
+  @override
+  Map<String, Function> get abilities => <String, Function>{'update': update};
 }
 
 /// Remake the tables of [connection] and use it.

@@ -248,6 +248,74 @@ void main() {
       expect(() => Gate.policy<Post>(BadPolicy()), throwsArgumentError);
     });
   });
+
+  group('fallback', () {
+    // ada may do 'export' and 'update' by the fallback
+    void addFallback(List<Object?> seen) {
+      Gate.fallback((User user, String ability) {
+        seen.add(user);
+        return user.id == 1 && (ability == 'export' || ability == 'update');
+      });
+    }
+
+    test('allows an ability that nothing else knows', () async {
+      addFallback(<Object?>[]);
+      expect(await Gate.allows(ada, 'export'), isTrue);
+      expect(await Gate.allows(ada, 'export', post), isTrue);
+      expect(await Gate.allows(bob, 'export'), isFalse);
+      expect(await Gate.allows(ada, 'import'), isFalse);
+    });
+
+    test('is not asked for a guest or a user of another type', () async {
+      List<Object?> seen = <Object?>[];
+      addFallback(seen);
+      expect(await Gate.allows(null, 'export'), isFalse);
+      expect(await Gate.allows('text user', 'export'), isFalse);
+      expect(seen, isEmpty);
+    });
+
+    test('a gate with the same name decides', () async {
+      addFallback(<Object?>[]);
+      Gate.define('export', (User user, _) => false);
+      expect(await Gate.allows(ada, 'export'), isFalse);
+    });
+
+    test('a policy with the same ability decides, for any subject', () async {
+      List<Object?> seen = <Object?>[];
+      addFallback(seen);
+      Gate.policy<Post>(PostPolicy());
+      expect(await Gate.allows(ada, 'update', Post(99)), isFalse);
+      expect(await Gate.allows(ada, 'update', Post(1)), isTrue);
+      expect(await Gate.allows(ada, 'update', Post), isFalse);
+      // another subject, or none: the policy still owns the name
+      expect(await Gate.allows(ada, 'update', Comment()), isFalse);
+      expect(await Gate.allows(ada, 'update'), isFalse);
+      expect(seen, isEmpty);
+    });
+
+    test('a before deny wins, also when it is added later', () async {
+      addFallback(<Object?>[]);
+      Gate.before((User user, String ability) => user.id == 1 ? false : null);
+      expect(await Gate.allows(ada, 'export'), isFalse);
+    });
+
+    test('after hooks see the fallback answer', () async {
+      addFallback(<Object?>[]);
+      List<bool> answers = <bool>[];
+      Gate.after((User user, String ability, GateResponse response) {
+        answers.add(response.allowed);
+      });
+      await Gate.allows(ada, 'export');
+      await Gate.allows(bob, 'export');
+      expect(answers, <bool>[true, false]);
+    });
+
+    test('flush removes it', () async {
+      addFallback(<Object?>[]);
+      Gate.flush();
+      expect(await Gate.allows(ada, 'export'), isFalse);
+    });
+  });
 }
 
 class AdminPostPolicy extends PostPolicy {

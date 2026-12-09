@@ -1,5 +1,7 @@
 ## Unreleased
 
+- New: `Gate.fallback<U>((U user, String ability) => ...)`. It is asked only when every `Gate.before` hook gave null, no gate of `Gate.define` has the ability and no policy (of any model) has it. True allows, else the check is denied as before. It is not asked for a guest or a user of another type. `after` hooks see the answer, and `Gate.flush()` removes it. Nothing changes when no fallback is added. dox_permission uses it, so a permission never skips a gate, a policy or a `before` deny.
+- New: `Auth.forgetCachedUser(user)` drops the user from the user cache of every guard with the same user table, so the next request loads it again. Today only `JwtAuthDriver` with `userCacheTtl` has a cache. With `revocation: true` it reaches all isolates and servers, else only this isolate. It never throws when `revocation` is off. Drivers get `AuthDriver.forgetCachedUser(id, guard)` (does nothing by default), and `AuthEngine().isReady`.
 - The AI agent skill (dox-auth-guide) now covers the `Ability` constants, `Gate.hasAbility`, `Gate.policyOf`, `Gate.isDefined`, `AuthMiddleware.asOptional()`, the `endSessionsOnPasswordChange` flag with `logoutOtherDevices` and `updateSessionPasswordHash`, and `name` and `expiresIn` of `rotateAccessToken`.
 
 ## 3.2.2

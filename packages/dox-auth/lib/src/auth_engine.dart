@@ -9,6 +9,9 @@ class AuthEngine {
 
   bool _ready = false;
 
+  /// true after `Auth.initialize`
+  bool get isReady => _ready;
+
   /// get an auth guard by name. No name gives the default guard.
   /// ```
   /// AuthEngine().guard('admin');

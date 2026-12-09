@@ -4,41 +4,43 @@ import 'package:dox_core/dox_core.dart';
 
 import 'has_roles.dart';
 
-/// Turns on dox_permission in this isolate. It adds a `Gate.before` hook:
-/// a user with a permission of the same name as the ability is allowed.
-/// Else the gates and policies decide, as before. So
+/// Turns on dox_permission in this isolate. It adds a `Gate.fallback`: a
+/// user with a permission of the same name as the ability is allowed. So
 /// `req.can('edit posts')`, `req.authorize('edit posts')` and
 /// `Can('edit posts')` check the database permissions.
+///
+/// The fallback runs last: a `Gate.before` hook, a gate of `Gate.define`
+/// and every policy decide first. A permission never allows an ability
+/// that a gate or a policy (of any model) has. A policy that wants a
+/// permission asks for it itself:
+/// ```
+/// bool update(User user, Post post) =>
+///     post.userId == user.id || await user.hasPermissionTo('edit posts');
+/// ```
 ///
 /// Most apps use [PermissionProvider], which calls [register].
 /// ```
 /// Permissions.register();
 /// await Gate.allows(user, 'edit posts'); // true when user has it
 /// ```
-/// A permission allows the ability for every subject, also in a policy.
-/// So do not name a permission like a policy ability (`update`): use a
-/// name like `edit posts`.
 class Permissions {
   /// The dox_orm connection of the tables. null is the default
   /// connection.
   static String? connection;
 
-  /// The hook of the last [register]. An older hook does nothing, so a
-  /// second call (or a call after `Gate.flush()`) leaves one hook that
-  /// works.
+  /// The fallback of the last [register]. An older one gives false, so a
+  /// second call (or a call after `Gate.flush()`) leaves one fallback
+  /// that works.
   static int _generation = 0;
 
-  /// Adds the gate hook and sets [connection]. Safe to call more than
+  /// Adds the gate fallback and sets [connection]. Safe to call more than
   /// once.
   static void register({String? connection}) {
     Permissions.connection = connection;
     int mine = ++_generation;
-    Gate.before<HasRoles<dynamic>>((
-      HasRoles<dynamic> user,
-      String ability,
-    ) async {
-      if (mine != _generation) return null;
-      return await user.hasPermissionTo(ability) ? true : null;
+    Gate.fallback<HasRoles<dynamic>>((HasRoles<dynamic> user, String ability) {
+      if (mine != _generation) return false;
+      return user.hasPermissionTo(ability);
     });
   }
 }

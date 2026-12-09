@@ -250,6 +250,39 @@ void tests(String connection) {
     expect(() => Role.findOrCreate('x' * 256), throwsArgumentError);
   });
 
+  test('a name with a space at the start or end is refused', () async {
+    for (String name in <String>['admin ', ' admin', '\tadmin', '']) {
+      await expectLater(Role.findOrCreate(name), throwsArgumentError);
+      await expectLater(Permission.findOrCreate(name), throwsArgumentError);
+      await expectLater(TestUser(1).assignRole(name), throwsArgumentError);
+      await expectLater(
+        TestUser(1).syncPermissions(<String>['publish', name]),
+        throwsArgumentError,
+      );
+      await expectLater(
+        (await Role.findByName('admin')).givePermissionTo(name),
+        throwsArgumentError,
+      );
+    }
+    expect(await countRows(connection, 'roles'), 2);
+    expect(await countRows(connection, 'permissions'), 3);
+  });
+
+  test('names of a rolled back transaction are not kept', () async {
+    TestUser user = TestUser(1);
+    await expectLater(
+      QueryBuilder.transaction(() async {
+        await user.assignRole('admin');
+        expect(await user.hasRole('admin'), isTrue);
+        expect(await user.hasPermissionTo('nope'), isFalse);
+        throw StateError('roll back');
+      }, connection: connection),
+      throwsStateError,
+    );
+    expect(await user.hasRole('admin'), isFalse);
+    expect(await TestUser(1).hasRole('admin'), isFalse);
+  });
+
   test('deleting a role or permission removes its rows', () async {
     TestUser user = TestUser(1);
     await user.assignRole('editor');
@@ -269,17 +302,44 @@ void tests(String connection) {
     expect(() => user.assignRole('editor'), throwsStateError);
   });
 
-  test('the gate hook allows a permission, else the gates decide', () async {
+  test('the gate fallback allows a permission nothing else knows', () async {
     TestUser user = TestUser(1);
     await user.assignRole('editor');
-    Gate.define('edit posts', (TestUser u, _) => false);
     Gate.define('archive', (TestUser u, _) => true);
     expect(await Gate.allows(user, 'edit posts'), isTrue);
+    expect(await Gate.allows(user, 'edit posts', Post(99)), isTrue);
     expect(await Gate.allows(user, 'publish'), isFalse);
     expect(await Gate.allows(user, 'archive'), isTrue);
     expect(await Gate.allows(TestAdmin(1), 'edit posts'), isFalse);
     expect(await Gate.allows(PlainUser(1), 'edit posts'), isFalse);
     expect(await Gate.allows(null, 'edit posts'), isFalse);
+  });
+
+  test('a gate with the same name decides, not the permission', () async {
+    TestUser user = TestUser(1);
+    await user.assignRole('editor');
+    Gate.define('edit posts', (TestUser u, _) => false);
+    expect(await Gate.allows(user, 'edit posts'), isFalse);
+    expect(user.checks, 0);
+  });
+
+  test('a policy with the same ability decides, for any subject', () async {
+    await Permission.findOrCreate('update');
+    TestUser user = TestUser(1);
+    await user.givePermissionTo('update');
+    Gate.policy<Post>(PostPolicy());
+    expect(await Gate.allows(user, 'update', Post(99)), isFalse);
+    expect(await Gate.allows(user, 'update', Post(1)), isTrue);
+    expect(await Gate.allows(user, 'update', Post), isFalse);
+    expect(await Gate.allows(user, 'update'), isFalse);
+    expect(user.checks, 0);
+  });
+
+  test('a before deny added after register still denies', () async {
+    TestUser user = TestUser(1);
+    await user.givePermissionTo('publish');
+    Gate.before((TestUser u, String ability) => false);
+    expect(await Gate.allows(user, 'publish'), isFalse);
   });
 
   test('register twice: one hook runs', () async {
@@ -336,6 +396,36 @@ void tests(String connection) {
           .delete();
       expect(await TestUser(7).roleNames(), isEmpty);
       expect(await TestUser(7).permissionNames(), isEmpty);
+    });
+  });
+
+  group('text ids and a users table', () {
+    const String usersTable = 'test_perm_text_users';
+    Schema schema() => Schema(SqlQueryBuilder().getDBDriver(connection));
+
+    test('up, use and down', () async {
+      await PermissionTables.down(schema());
+      await schema().dropIfExists(usersTable);
+      await schema().create(usersTable, (Table t) => t.string('id').primary());
+      try {
+        await PermissionTables.up(
+          schema(),
+          stringIds: true,
+          usersTable: usersTable,
+        );
+        await QueryBuilder.table(usersTable)
+            .withConnection(connection)
+            .insert(<String, dynamic>{'id': 'ABC'});
+        await Role.findOrCreate('editor');
+        await TestUser('ABC').assignRole('editor');
+        expect(await TestUser('ABC').hasRole('editor'), isTrue);
+        expect(await TestUser('abc').hasRole('editor'), isFalse);
+        await PermissionTables.down(schema());
+      } finally {
+        await PermissionTables.down(schema());
+        await schema().dropIfExists(usersTable);
+        await remakeTables(connection);
+      }
     });
   });
 

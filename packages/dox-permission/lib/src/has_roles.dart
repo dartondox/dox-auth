@@ -1,6 +1,8 @@
+import 'package:dox_auth/dox_auth.dart';
 import 'package:dox_orm/dox_orm.dart';
 
 import 'permission_tables.dart';
+import 'permissions.dart';
 import 'store.dart';
 
 /// Roles and permissions for a user model. Add it to the model:
@@ -18,9 +20,24 @@ import 'store.dart';
 ///
 /// The first check loads the role and permission names of the user in
 /// one query and keeps them on this model. Later checks read them from
-/// memory. A write through this mixin clears them. A change made in
-/// another way (eg. `Role.givePermissionTo`, or another model of the same
-/// user) is seen after [forgetPermissions], or on a new model.
+/// memory. Inside an open transaction nothing is kept, so a rollback
+/// leaves no old names. A write through this mixin clears them.
+///
+/// A model that lives longer than a request keeps its names too. The one
+/// that matters is the `JwtAuthDriver(userCacheTtl: ...)` user cache: it
+/// gives the same model to every request for that time. So a write
+/// through this mixin also calls `Auth.forgetCachedUser`, after the
+/// commit:
+/// - with `revocation: true` the next request loads the user again on
+///   every isolate and server,
+/// - with `revocation` off only on this isolate. The other isolates see
+///   the change after `userCacheTtl`, like any other change to the user.
+///
+/// A `Role` change (eg. `Role.givePermissionTo`) can not know its users,
+/// so it is seen on a new model, after [forgetPermissions], or after
+/// `userCacheTtl`. To make it seen at once, call
+/// `Auth.forgetCachedUser(user)` for the users of the role (with
+/// `revocation: true` for all isolates).
 ///
 /// A name that is not in the database gives false in a check. In a write
 /// it throws [RoleNotFoundException] or [PermissionNotFoundException].
@@ -174,6 +191,10 @@ mixin HasRoles<T> on Model<T> {
     } finally {
       _grants = null;
     }
+    await QueryBuilder.afterCommit(
+      () => Auth.forgetCachedUser(this),
+      connection: Permissions.connection,
+    );
   }
 
   Future<_Grants> _load() {
@@ -182,6 +203,12 @@ mixin HasRoles<T> on Model<T> {
     Object? id = tempIdValue;
     if (id is! int && id is! String) return Future<_Grants>.value(_Grants());
     Future<_Grants> loading = _Grants.load(tableName, id!);
+    // a rollback would leave names that were never saved
+    if (SqlQueryBuilder()
+        .getDBDriver(Permissions.connection)
+        .hasOpenTransaction) {
+      return loading;
+    }
     _grants = loading;
     // a failed load is not kept, so the next check tries again
     loading.catchError((Object _) {
@@ -194,6 +221,10 @@ mixin HasRoles<T> on Model<T> {
 
 /// the names of one user
 class _Grants {
+  static final RegExp _uuid = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
   final Set<String> roles = <String>{};
   final Set<String> direct = <String>{};
   final Set<String> all = <String>{};
@@ -237,15 +268,17 @@ class _Grants {
             .where('user_permissions.user_id', id);
 
     // checked in Dart too: MySQL ignores spaces at the end ('abc ' finds
-    // 'abc'). The case is compared by the column collation, because a
-    // uuid comes back in lower case from Postgres.
-    String want = '$id'.toLowerCase();
+    // 'abc'), and a text id that follows the collation of a users key
+    // has no case. Only a uuid has no case: Postgres gives it back in
+    // lower case.
+    String want = '$id';
+    bool uuid = _uuid.hasMatch(want);
     _Grants grants = _Grants();
     for (Map<String, dynamic> row in await viaRoles.unionAll(direct).get()) {
-      if (row['owner_type'] != type ||
-          '${row['owner_id']}'.toLowerCase() != want) {
-        continue;
-      }
+      String owner = '${row['owner_id']}';
+      bool same =
+          owner == want || (uuid && owner.toLowerCase() == want.toLowerCase());
+      if (row['owner_type'] != type || !same) continue;
       Object? role = row['role_name'];
       Object? perm = row['perm_name'];
       if (role != null) grants.roles.add('$role');

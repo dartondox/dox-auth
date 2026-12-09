@@ -110,6 +110,12 @@ abstract class AuthDriver {
   /// When the primary key is hidden, the id is added as `sub`.
   String? createToken(Map<String, dynamic>? userPayload, String guard);
 
+  /// Drop the user [id] of [guard] from a user cache of this driver, so
+  /// the next request loads it again. A driver with no cache does
+  /// nothing. It never throws for a missing feature. See
+  /// `Auth.forgetCachedUser`.
+  Future<void> forgetCachedUser(Object id, String guard) async {}
+
   /// Sends [error] to `AppConfig.exceptionHandler`, so it shows up in
   /// the log or the error tracker of the app. Before Dox is set up, it
   /// goes to stderr. For an error while a token is checked.

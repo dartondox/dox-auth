@@ -391,10 +391,19 @@ class JwtAuthDriver extends AuthDriver {
   /// from the database (eg. after a ban or a delete). Needs [revocation].
   Future<void> forgetUser(dynamic id, String guard) async {
     _needRevocation('forgetUser');
+    await forgetCachedUser(id as Object, guard);
+  }
+
+  /// Drop the user [id] from [userCacheTtl]. With [revocation] on, on
+  /// all isolates and servers that share [revocationStore]. With it
+  /// off, only in this isolate: the other isolates keep the user until
+  /// [userCacheTtl] ends. Never throws for [revocation] off.
+  @override
+  Future<void> forgetCachedUser(Object id, String guard) async {
     String userKey = '$guard:$id';
     _userCache.remove(userKey);
     Duration? ttl = userCacheTtl;
-    if (ttl == null) return;
+    if (ttl == null || !revocation) return;
     await _cache.put(
       _freshAfterKey(userKey),
       DateTime.now().millisecondsSinceEpoch,

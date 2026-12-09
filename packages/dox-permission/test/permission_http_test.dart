@@ -66,6 +66,24 @@ class RoleRouter extends Router {
       const Can('edit posts'),
       (DoxRequest r) => 'ok',
     ]);
+    Route.bind<Post>('post', (String id) => Post(int.parse(id)));
+    Route.put('posts/{post}', <dynamic>[
+      auth,
+      const Can('update', param: 'post'),
+      (DoxRequest req, Post post) => 'updated',
+    ]);
+    for (String guard in <String>['jwt', 'short']) {
+      Route.get('$guard/admin', <dynamic>[
+        AuthMiddleware(guard: guard),
+        HasRole('admin'),
+        (DoxRequest r) => 'ok',
+      ]);
+      Route.get('$guard/edit', <dynamic>[
+        AuthMiddleware(guard: guard),
+        const Can('edit posts'),
+        (DoxRequest r) => 'ok',
+      ]);
+    }
     Route.get('helpers', <dynamic>[
       open,
       (DoxRequest req) async {
@@ -106,6 +124,21 @@ void main() {
             driver: HeaderDriver(),
             provider: AuthProvider(model: () => TestUser()),
           ),
+          // the user cache gives the same model to each request
+          'jwt': AuthGuard(
+            driver: JwtAuthDriver(
+              secret: SecretKey('k' * 32),
+              userCacheTtl: const Duration(minutes: 1),
+            ),
+            provider: AuthProvider(model: () => JwtUser()),
+          ),
+          'short': AuthGuard(
+            driver: JwtAuthDriver(
+              secret: SecretKey('k' * 32),
+              userCacheTtl: const Duration(milliseconds: 300),
+            ),
+            provider: AuthProvider(model: () => JwtUser()),
+          ),
         },
       ),
     );
@@ -113,8 +146,12 @@ void main() {
     // twice, like a provider that runs again: still one hook
     Permissions.register(connection: 'sqlite');
     Permissions.register(connection: 'sqlite');
+    Gate.policy<Post>(PostPolicy());
 
     await Permission.findOrCreate('edit posts');
+    // named like the policy ability: the policy still decides
+    await Permission.findOrCreate('update');
+    await TestUser(2).givePermissionTo('update');
     await (await Role.findOrCreate('editor')).givePermissionTo('edit posts');
     await Role.findOrCreate('admin');
     await TestUser(1).assignRole('admin');
@@ -175,5 +212,61 @@ void main() {
     // AuthMiddleware runs first and still gives a guest 401
     expect((await client.get('/admin')).status, 401);
     expect((await as('users:1').get('/admin-open')).status, 200);
+  });
+
+  test(
+    'Can(param:) uses the policy, not a permission of the same name',
+    () async {
+      expect((await as('users:2').put('/posts/2')).status, 200);
+      expect((await as('users:2').put('/posts/99')).status, 403);
+    },
+  );
+
+  group('JWT user cache', () {
+    String tokenOf(String guard, int id) =>
+        Auth(guard: guard).login(JwtUser(id))!;
+
+    test('a role removed through another model is seen at once', () async {
+      await JwtUser(5).assignRole('admin');
+      DoxTestClient user = client.withToken(tokenOf('jwt', 5));
+      expect((await user.get('/jwt/admin')).status, 200);
+      // the cached model keeps its names, a write elsewhere drops it
+      await JwtUser(5).removeRole('admin');
+      expect((await user.get('/jwt/admin')).status, 403);
+    });
+
+    test(
+      'a permission revoked through another model is seen at once',
+      () async {
+        await Permission.findOrCreate('edit posts');
+        await JwtUser(6).givePermissionTo('edit posts');
+        DoxTestClient user = client.withToken(tokenOf('jwt', 6));
+        expect((await user.get('/jwt/edit')).status, 200);
+        await JwtUser(6).revokePermissionTo('edit posts');
+        expect((await user.get('/jwt/edit')).status, 403);
+      },
+    );
+
+    test('a Role change is seen after forgetCachedUser or the ttl', () async {
+      Role writer = await Role.findOrCreate('writer');
+      await writer.givePermissionTo('edit posts');
+      await JwtUser(7).assignRole('writer');
+      DoxTestClient jwt = client.withToken(tokenOf('jwt', 7));
+      DoxTestClient short = client.withToken(tokenOf('short', 7));
+      expect((await jwt.get('/jwt/edit')).status, 200);
+      expect((await short.get('/short/edit')).status, 200);
+
+      await writer.revokePermissionTo('edit posts');
+      // the documented bound: the cached model still has the old names
+      expect((await jwt.get('/jwt/edit')).status, 200);
+      expect((await short.get('/short/edit')).status, 200);
+
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect((await short.get('/short/edit')).status, 403);
+      expect((await jwt.get('/jwt/edit')).status, 200);
+
+      await Auth.forgetCachedUser(JwtUser(7));
+      expect((await jwt.get('/jwt/edit')).status, 403);
+    });
   });
 }
