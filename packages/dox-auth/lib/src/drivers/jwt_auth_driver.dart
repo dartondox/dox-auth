@@ -8,7 +8,7 @@ import 'package:dox_auth/dox_auth.dart';
 import 'package:dox_core/dox_core.dart';
 import 'package:dox_orm/dox_orm.dart';
 
-class JwtAuthDriver extends AuthDriver {
+class JwtAuthDriver extends AuthDriver implements UserCacheDriver {
   /// Jwt secret.
   /// A [SecretKey] (like `SecretKey(env.appKey)`) is not used as it is.
   /// The HMAC key is made from it with HKDF-SHA256 and the label
@@ -391,15 +391,26 @@ class JwtAuthDriver extends AuthDriver {
   /// from the database (eg. after a ban or a delete). Needs [revocation].
   Future<void> forgetUser(dynamic id, String guard) async {
     _needRevocation('forgetUser');
-    await forgetCachedUser(id as Object, guard);
+    if (id == null) return;
+    await _forget(id as Object, guard);
   }
 
   /// Drop the user [id] from [userCacheTtl]. With [revocation] on, on
   /// all isolates and servers that share [revocationStore]. With it
   /// off, only in this isolate: the other isolates keep the user until
-  /// [userCacheTtl] ends. Never throws for [revocation] off.
+  /// [userCacheTtl] ends. It never throws: a store error is reported
+  /// (see `AuthDriver.reportError`), and this isolate has dropped the
+  /// user already. [forgetUser] throws it.
   @override
   Future<void> forgetCachedUser(Object id, String guard) async {
+    try {
+      await _forget(id, guard);
+    } catch (error, stackTrace) {
+      AuthDriver.reportError(error, stackTrace);
+    }
+  }
+
+  Future<void> _forget(Object id, String guard) async {
     String userKey = '$guard:$id';
     _userCache.remove(userKey);
     Duration? ttl = userCacheTtl;

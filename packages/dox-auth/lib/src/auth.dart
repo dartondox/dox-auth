@@ -557,7 +557,13 @@ class Auth implements IAuth {
   /// `JwtAuthDriver` with `userCacheTtl` has a cache. With `revocation:
   /// true` it reaches all isolates, else only this one. A package that
   /// changes data kept on the user (like its roles) calls it. Does
-  /// nothing before `Auth.initialize`, or for a user with no id.
+  /// nothing before `Auth.initialize`, or for a user with no id. It does
+  /// not throw when the cache store is down: the error is reported.
+  ///
+  /// The cache key is the id of the token, as it was stored. Load the
+  /// user before you change it when the id you have may differ in case
+  /// (eg. an upper-case uuid from a URL). Else this drops nothing, and
+  /// other requests see the change after `userCacheTtl`.
   /// ```
   /// await Auth.forgetCachedUser(user);
   /// ```
@@ -567,8 +573,11 @@ class Auth implements IAuth {
     if (!engine.isReady || id == null) return;
     for (MapEntry<String, AuthGuard> entry in engine.config.guards.entries) {
       Object? model = entry.value.provider.model();
-      if (model is Model<dynamic> && model.tableName == user.tableName) {
-        await entry.value.driver.forgetCachedUser(id, entry.key);
+      AuthDriver driver = entry.value.driver;
+      if (driver is UserCacheDriver &&
+          model is Model<dynamic> &&
+          model.tableName == user.tableName) {
+        await (driver as UserCacheDriver).forgetCachedUser(id, entry.key);
       }
     }
   }

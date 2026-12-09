@@ -39,6 +39,20 @@ import 'store.dart';
 /// `Auth.forgetCachedUser(user)` for the users of the role (with
 /// `revocation: true` for all isolates).
 ///
+/// The cache key is the id as it was stored when the user logged in.
+/// When the id you have may differ in case (eg. an upper-case uuid from
+/// a URL), load the user first and change that model. Else the cache
+/// entry is not dropped, and other requests see the change after
+/// `userCacheTtl`.
+///
+/// `delete()` and `forceDelete()` of the model also remove the role and
+/// permission rows of the user, so a new user with the same id does not
+/// get them. A soft delete keeps them, for a restore. A model that
+/// overrides `delete()` or `forceDelete()` must call `super`. A query
+/// delete (`User().where('id', 1).delete()`) or plain SQL does not run
+/// this: use `PermissionTables.up(usersTable: ...)` (a foreign key) or
+/// remove the rows yourself.
+///
 /// A name that is not in the database gives false in a check. In a write
 /// it throws [RoleNotFoundException] or [PermissionNotFoundException].
 mixin HasRoles<T> on Model<T> {
@@ -167,13 +181,67 @@ mixin HasRoles<T> on Model<T> {
   void forgetPermissions() => _grants = null;
 
   /// the key of this user in the pivot tables
-  Map<String, Object> get _owner {
+  /// Deletes this user, and its role and permission rows when the row
+  /// is really gone (not on a soft delete).
+  @override
+  Future<int> delete() {
+    if (tempIdValue == null || isSoftDeletes) return super.delete();
+    return _deleteWithGrants(super.delete);
+  }
+
+  /// Deletes this user for good, with its role and permission rows.
+  @override
+  Future<int> forceDelete() {
+    if (tempIdValue == null) return super.forceDelete();
+    return _deleteWithGrants(super.forceDelete);
+  }
+
+  Future<int> _deleteWithGrants(Future<int> Function() delete) async {
+    _grants = null;
     Object? id = tempIdValue;
+    // an id that a write refuses has no rows (and on MySQL could match
+    // the rows of another id)
+    bool hasRows = (id is int || id is String) && _idProblem(id!) == null;
+    int count = await Store.transaction(() async {
+      int deleted = await delete();
+      if (deleted > 0 && hasRows) {
+        for (String pivot in <String>[
+          PermissionTables.userRoles,
+          PermissionTables.userPermissions,
+        ]) {
+          await Store.table(pivot)
+              .where('user_type', tableName)
+              .where('user_id', id)
+              .delete();
+        }
+      }
+      return deleted;
+    });
+    if (count > 0) {
+      await QueryBuilder.afterCommit(
+        () => Auth.forgetCachedUser(this),
+        connection: Permissions.connection,
+      );
+    }
+    return count;
+  }
+
+  /// why a write can not use the id [id], or null
+  static String? _idProblem(Object id) {
+    if (id is! String) return null;
     // MySQL finds 'abc' for 'abc ' even with the exact collation, so a
     // write for one would change the rows of the other
-    if (id is String && id != id.trim()) {
-      throw ArgumentError.value(id, 'id', 'has a space at the start or end');
-    }
+    if (id != id.trim()) return 'has a space at the start or end';
+    // MySQL INSERT IGNORE would cut it, so the rows would belong to its
+    // first 255 characters
+    if (id.length > 255) return 'is longer than 255 characters';
+    return null;
+  }
+
+  Map<String, Object> get _owner {
+    Object? id = tempIdValue;
+    String? problem = id == null ? null : _idProblem(id);
+    if (problem != null) throw ArgumentError.value(id, 'id', problem);
     if (id is int || id is String) {
       return <String, Object>{'user_type': tableName, 'user_id': id as Object};
     }

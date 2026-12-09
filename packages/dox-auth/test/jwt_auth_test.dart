@@ -223,6 +223,23 @@ class BrokenUser extends FakeUser {
   }
 }
 
+/// A driver that implements [AuthDriver] (not extends): a new concrete
+/// method on [AuthDriver] would break it.
+class ImplementsOnlyDriver implements AuthDriver {
+  @override
+  Future<Model<dynamic>?> verifyToken(IDoxRequest req, String guard) async =>
+      null;
+
+  @override
+  Future<Model<dynamic>?> attempt(
+    Map<String, dynamic> credentials,
+    String guard,
+  ) async => null;
+
+  @override
+  String? createToken(Map<String, dynamic>? userPayload, String guard) => null;
+}
+
 /// Keeps the errors that Dox reports.
 class RecordingExceptionHandler extends ExceptionHandler {
   final List<Object> errors = <Object>[];
@@ -837,6 +854,50 @@ void main() {
         await Auth.forgetCachedUser(FakeUser());
       },
     );
+
+    test('a store error in forgetCachedUser is reported, not thrown', () async {
+      RecordingExceptionHandler handler = RecordingExceptionHandler();
+      Dox().config = AppConfig(appKey: secret, exceptionHandler: handler);
+      // 'missing' is not a store of the app, so each put throws
+      initWith(
+        JwtAuthDriver(
+          secret: SecretKey(secret),
+          revocation: true,
+          revocationStore: 'missing',
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      await Auth.forgetCachedUser(FakeUser()..tempIdValue = 1);
+      expect(handler.errors, hasLength(1));
+      // the explicit call still throws
+      await expectLater(Auth().forgetUser(1), throwsA(anything));
+    });
+
+    test('Auth.forgetCachedUser skips a driver with no user cache', () async {
+      Auth.initialize(
+        AuthConfig(
+          defaultGuard: 'web',
+          guards: <String, AuthGuard>{
+            'web': AuthGuard(
+              driver: ImplementsOnlyDriver(),
+              provider: AuthProvider(model: () => FakeUser()),
+            ),
+          },
+        ),
+      );
+      await Auth.forgetCachedUser(FakeUser()..tempIdValue = 1);
+    });
+
+    test('forgetUser with a null id does nothing', () async {
+      initWith(
+        JwtAuthDriver(
+          secret: SecretKey(secret),
+          revocation: true,
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      await Auth().forgetUser(null);
+    });
 
     test('revoke methods need a JWT guard', () {
       Auth.initialize(

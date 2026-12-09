@@ -84,6 +84,43 @@ class PlainUser extends Model<PlainUser> {
   String get tableName => 'users';
 }
 
+/// A user model with a real table, for delete.
+class DelUser extends Model<DelUser> with HasRoles<DelUser> {
+  DelUser([int? id]) {
+    tempIdValue = id;
+  }
+
+  static const String table = 'test_perm_del_users';
+
+  @override
+  String get tableName => table;
+
+  @override
+  Map<String, dynamic> get timestampsColumn => const <String, dynamic>{
+    'created_at': null,
+    'updated_at': null,
+  };
+}
+
+/// A user model with soft deletes.
+class SoftUser extends Model<SoftUser>
+    with SoftDeletes<SoftUser>, HasRoles<SoftUser> {
+  SoftUser([int? id]) {
+    tempIdValue = id;
+  }
+
+  static const String table = 'test_perm_soft_users';
+
+  @override
+  String get tableName => table;
+
+  @override
+  Map<String, dynamic> get timestampsColumn => const <String, dynamic>{
+    'created_at': null,
+    'updated_at': null,
+  };
+}
+
 /// A user model that `JwtAuthDriver` loads with [find]. Each find gives
 /// a new model, like a database read.
 class JwtUser extends Model<JwtUser> with HasRoles<JwtUser> {

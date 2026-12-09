@@ -363,6 +363,13 @@ void tests(String connection) {
       expect(await TestUser('abc').hasRole('editor'), isFalse);
       expect(await TestUser('ABC ').hasRole('editor'), isFalse);
       expect(() => TestUser('ABC ').syncRoles(<String>[]), throwsArgumentError);
+      await expectLater(
+        TestUser('x' * 256).assignRole('editor'),
+        throwsArgumentError,
+      );
+      await TestUser('x' * 255).assignRole('editor');
+      expect(await TestUser('x' * 255).hasRole('editor'), isTrue);
+      expect(await TestUser('x' * 254).hasRole('editor'), isFalse);
       await TestUser('abc').syncRoles(<String>[]);
       expect(await TestUser('ABC').hasRole('editor'), isTrue);
     });
@@ -426,6 +433,72 @@ void tests(String connection) {
         await schema().dropIfExists(usersTable);
         await remakeTables(connection);
       }
+    });
+  });
+
+  group('delete', () {
+    Schema schema() => Schema(SqlQueryBuilder().getDBDriver(connection));
+    Future<void> insert(String table, int id) =>
+        QueryBuilder.table(table)
+            .withConnection(connection)
+            .insert(<String, dynamic>{'id': id});
+
+    DelUser del(int id) => DelUser(id)..withConnection(connection);
+    SoftUser soft(int id) => SoftUser(id)..withConnection(connection);
+
+    setUpAll(() async {
+      await schema().dropIfExists(DelUser.table);
+      await schema().create(DelUser.table, (Table t) => t.id());
+      await schema().dropIfExists(SoftUser.table);
+      await schema().create(SoftUser.table, (Table t) {
+        t.id();
+        t.softDeletes();
+      });
+    });
+    tearDownAll(() async {
+      await schema().dropIfExists(DelUser.table);
+      await schema().dropIfExists(SoftUser.table);
+    });
+
+    Future<void> grant(HasRoles<dynamic> user) async {
+      await user.assignRole('admin');
+      await user.givePermissionTo('publish');
+    }
+
+    test('delete removes the rows, a new user with the id has none', () async {
+      await insert(DelUser.table, 9);
+      await grant(del(9));
+      await TestAdmin(9).assignRole('admin'); // another user type
+      expect(await del(9).delete(), 1);
+      await insert(DelUser.table, 9);
+      expect(await del(9).roleNames(), isEmpty);
+      expect(await del(9).permissionNames(), isEmpty);
+      expect(await TestAdmin(9).hasRole('admin'), isTrue);
+    });
+
+    test('forceDelete removes the rows', () async {
+      await insert(DelUser.table, 8);
+      await grant(del(8));
+      expect(await del(8).forceDelete(), 1);
+      expect(await del(8).roleNames(), isEmpty);
+      expect(await del(8).permissionNames(), isEmpty);
+    });
+
+    test('a soft delete keeps the rows, a force delete removes them', () async {
+      await insert(SoftUser.table, 7);
+      await grant(soft(7));
+      expect(await soft(7).delete(), 1);
+      expect(await soft(7).roleNames(), <String>['admin']);
+      expect(await soft(7).forceDelete(), 1);
+      expect(await soft(7).roleNames(), isEmpty);
+      expect(await soft(7).permissionNames(), isEmpty);
+    });
+
+    test('a query delete keeps the rows', () async {
+      await insert(DelUser.table, 6);
+      await grant(del(6));
+      await (DelUser()..withConnection(connection)).where('id', 6).delete();
+      expect(await del(6).roleNames(), <String>['admin']);
     });
   });
 

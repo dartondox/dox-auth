@@ -95,6 +95,15 @@ class AuthFlags {
       endSessionsOnPasswordChange = true;
 }
 
+/// A driver that keeps users in a cache, like `JwtAuthDriver` with
+/// `userCacheTtl`. `Auth.forgetCachedUser` uses it. A driver with no
+/// user cache does not implement it.
+abstract interface class UserCacheDriver {
+  /// Drop the user [id] of [guard] from the cache, so the next request
+  /// loads it again. It does not throw: a store error is reported.
+  Future<void> forgetCachedUser(Object id, String guard);
+}
+
 /// A driver checks tokens and logins for a guard.
 /// [guard] is the name of the guard in `AuthConfig.guards`.
 /// Use `AuthEngine().guard(guard).provider` to get its user provider.
@@ -109,12 +118,6 @@ abstract class AuthDriver {
   /// A token for the user. `Auth` passes `user.toJson()`, like in 3.0.2.
   /// When the primary key is hidden, the id is added as `sub`.
   String? createToken(Map<String, dynamic>? userPayload, String guard);
-
-  /// Drop the user [id] of [guard] from a user cache of this driver, so
-  /// the next request loads it again. A driver with no cache does
-  /// nothing. It never throws for a missing feature. See
-  /// `Auth.forgetCachedUser`.
-  Future<void> forgetCachedUser(Object id, String guard) async {}
 
   /// Sends [error] to `AppConfig.exceptionHandler`, so it shows up in
   /// the log or the error tracker of the app. Before Dox is set up, it
