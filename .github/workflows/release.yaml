@@ -7,6 +7,8 @@ name: Release
 # Wait for CI to be green on main before you push the tag. Then the tag
 # skips the tests: they already passed on this commit (ci-passed). If CI
 # did not pass on main, the tag runs the tests again, on pub.dev only.
+# CI runs every test on main and on a tag. Only a PR skips the tests of
+# code it did not change (ci/changes.sh), so a release never skips one.
 # pub-check always runs: main CI used the sibling clones, so it resolves
 # and analyzes each package in a copy outside the workspace, with every
 # dependency from pub.dev (ci/pub-check.sh).
