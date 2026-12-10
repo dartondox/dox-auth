@@ -6,9 +6,13 @@ import 'permissions.dart';
 /// The queries of dox_permission. Not exported. Every value is bound,
 /// and every table and column name is a constant of this package.
 class Store {
-  static QueryBuilder<Map<String, dynamic>> table(String name) {
+  /// a query on [name], on [connection] (or `Permissions.connection`)
+  static QueryBuilder<Map<String, dynamic>> table(
+    String name, [
+    String? connection,
+  ]) {
     QueryBuilder<Map<String, dynamic>> q = QueryBuilder.table(name);
-    String? c = Permissions.connection;
+    String? c = connection ?? Permissions.connection;
     return c == null ? q : q.withConnection(c);
   }
 

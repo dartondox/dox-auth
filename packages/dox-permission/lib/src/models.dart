@@ -14,12 +14,14 @@ part 'models.g.dart';
 /// await admin.givePermissionTo('edit posts');
 /// await admin.hasPermissionTo('edit posts'); // true
 /// ```
-/// A change to the permissions of a role, or a delete of the role, also
-/// drops the users of the role from the auth user cache
+/// A change to the permissions of a role (also through the relation:
+/// `attach`, `detach`, `sync`, `syncWithoutDetaching`, `toggle`), or a
+/// delete of the role (also a query delete), also drops the users of the
+/// role from the auth user cache
 /// (`JwtAuthDriver(userCacheTtl: ...)`) after the commit. See
 /// [forgetCachedUsers].
 @DoxModel(table: PermissionTables.roles)
-class Role extends RoleGenerator with _PermissionConnection<Role> {
+class Role extends RoleGenerator with _PermissionModel<Role> {
   /// the unique name
   @Column()
   String? name;
@@ -85,35 +87,22 @@ class Role extends RoleGenerator with _PermissionConnection<Role> {
   /// await admin.forgetCachedUsers();
   /// ```
   Future<void> forgetCachedUsers() async {
-    await _forgetLater(await _cachedUsers());
+    await _forgetLater(connection, await _usersFor(<Object>[_id]));
   }
 
-  /// the users of this role, when a guard keeps users in a cache
-  Future<Set<(String, Object)>> _cachedUsers() {
+  /// the users of the roles [ids]
+  @override
+  Future<Set<(String, Object)>> _usersFor(List<Object> ids) {
     return _usersOf(
+      connection,
       () => <QueryBuilder<Map<String, dynamic>>>[
-        Store.table(PermissionTables.userRoles)
-            .select(<String>['user_type', 'user_id'])
-            .where('role_id', _id),
+        Store.table(
+          PermissionTables.userRoles,
+          connection,
+        ).select(<String>['user_type', 'user_id']).whereIn('role_id', ids),
       ],
+      ids,
     );
-  }
-
-  /// Deletes the role. Its users lose it, and leave the user cache.
-  @override
-  Future<int> delete() => _deleteRole(super.delete);
-
-  /// Deletes the role. Its users lose it, and leave the user cache.
-  @override
-  Future<int> forceDelete() => _deleteRole(super.forceDelete);
-
-  Future<int> _deleteRole(Future<int> Function() delete) async {
-    if (id == null) return delete();
-    // read before the delete: the foreign key removes the rows
-    Set<(String, Object)> users = await _cachedUsers();
-    int count = await delete();
-    if (count > 0) await _forgetLater(users);
-    return count;
   }
 
   /// Gives this role the permission [name]. It throws
@@ -198,8 +187,7 @@ class Role extends RoleGenerator with _PermissionConnection<Role> {
 /// await Permission.findOrCreate('edit posts');
 /// ```
 @DoxModel(table: PermissionTables.permissions)
-class Permission extends PermissionGenerator
-    with _PermissionConnection<Permission> {
+class Permission extends PermissionGenerator with _PermissionModel<Permission> {
   /// the unique name
   @Column()
   String? name;
@@ -218,8 +206,6 @@ class Permission extends PermissionGenerator
   )
   List<Role> roles = <Role>[];
 
-  int get _id => _savedId(this);
-
   /// The permission named [name]. It throws [PermissionNotFoundException]
   /// when there is none.
   static Future<Permission> findByName(String name) async {
@@ -236,37 +222,27 @@ class Permission extends PermissionGenerator
     return findByName(name);
   }
 
-  /// Deletes the permission. Its roles and users lose it. The users that
-  /// had it (directly or through a role) leave the auth user cache after
-  /// the commit, like after a `Role` change.
+  /// the users that have the permissions [ids], directly or through a
+  /// role
   @override
-  Future<int> delete() => _deletePermission(super.delete);
-
-  /// Deletes the permission, like [delete].
-  @override
-  Future<int> forceDelete() => _deletePermission(super.forceDelete);
-
-  Future<int> _deletePermission(Future<int> Function() delete) async {
-    if (id == null) return delete();
-    // read before the delete: the foreign keys remove the rows
-    Set<(String, Object)> users = await _usersOf(
+  Future<Set<(String, Object)>> _usersFor(List<Object> ids) {
+    return _usersOf(
+      connection,
       () => <QueryBuilder<Map<String, dynamic>>>[
-        Store.table(PermissionTables.userPermissions)
+        Store.table(PermissionTables.userPermissions, connection)
             .select(<String>['user_type', 'user_id'])
-            .where('permission_id', _id),
-        Store.table(PermissionTables.userRoles)
+            .whereIn('permission_id', ids),
+        Store.table(PermissionTables.userRoles, connection)
             .select(<String>['user_roles.user_type', 'user_roles.user_id'])
             .join(
               PermissionTables.rolePermissions,
               'role_permissions.role_id',
               'user_roles.role_id',
             )
-            .where('role_permissions.permission_id', _id),
+            .whereIn('role_permissions.permission_id', ids),
       ],
+      ids,
     );
-    int count = await delete();
-    if (count > 0) await _forgetLater(users);
-    return count;
   }
 }
 
@@ -274,10 +250,12 @@ class Permission extends PermissionGenerator
 /// when a guard keeps users in a cache. Else none, and no query runs.
 /// A failed read is reported, not thrown: it runs around a write.
 Future<Set<(String, Object)>> _usersOf(
+  String? connection,
   List<QueryBuilder<Map<String, dynamic>>> Function() queries,
+  List<Object> ids,
 ) async {
   Set<(String, Object)> users = <(String, Object)>{};
-  if (!Auth.hasUserCache) return users;
+  if (ids.isEmpty || !Auth.hasUserCache) return users;
   try {
     for (QueryBuilder<Map<String, dynamic>> query in queries()) {
       for (Map<String, dynamic> row in await query.get()) {
@@ -291,8 +269,11 @@ Future<Set<(String, Object)>> _usersOf(
   return users;
 }
 
-/// drops [users] from the user cache after the commit
-Future<void> _forgetLater(Set<(String, Object)> users) async {
+/// drops [users] from the user cache after the commit of [connection]
+Future<void> _forgetLater(
+  String? connection,
+  Set<(String, Object)> users,
+) async {
   if (users.isEmpty) return;
   await QueryBuilder.afterCommit(() async {
     // ponytail: one cache write per user, so a role or permission with
@@ -301,14 +282,19 @@ Future<void> _forgetLater(Set<(String, Object)> users) async {
     for ((String, Object) user in users) {
       await Auth.forgetCachedUserById(user.$1, user.$2);
     }
-  }, connection: Permissions.connection);
+  }, connection: connection);
 }
 
-/// Queries of [Role] and [Permission] (and their relations) use
-/// `Permissions.connection` when the app set no connection with
-/// `withConnection`. An explicit connection wins.
-// ponytail: a @DoxModel connection option in dox_orm would replace it
-mixin _PermissionConnection<T> on Model<T> {
+/// The shared parts of [Role] and [Permission]:
+/// - their queries (and relations) use `Permissions.connection` when the
+///   app set no connection with `withConnection`. An explicit one wins.
+/// - every write that can change the permissions of users (a delete,
+///   also a query delete, and the many-to-many writes of dox_orm on the
+///   relation) drops those users from the auth user cache after the
+///   commit. Each read runs only when a guard keeps users in a cache.
+// ponytail: a @DoxModel connection option in dox_orm would replace the
+// connection part
+mixin _PermissionModel<T> on Model<T> {
   String? _own;
 
   @override
@@ -324,6 +310,112 @@ mixin _PermissionConnection<T> on Model<T> {
     _own ??= from.connection;
     super.useConnectionOf(from);
   }
+
+  /// the users whose permissions depend on the rows [ids] of this table
+  Future<Set<(String, Object)>> _usersFor(List<Object> ids);
+
+  /// Deletes the row (or, as a query, the rows that match). The users
+  /// that lose a permission leave the auth user cache after the commit.
+  @override
+  Future<int> delete() => _delete(super.delete);
+
+  /// Deletes like [delete].
+  @override
+  Future<int> forceDelete() => _delete(super.forceDelete);
+
+  /// true inside [_delete]: a query delete of dox_orm calls
+  /// forceDelete() again, and the users are read once
+  bool _deleting = false;
+
+  Future<int> _delete(Future<int> Function() delete) async {
+    if (_deleting) return delete();
+    _deleting = true;
+    try {
+      return await _deleteOnce(delete);
+    } finally {
+      _deleting = false;
+    }
+  }
+
+  Future<int> _deleteOnce(Future<int> Function() delete) async {
+    // read before the delete: the foreign keys remove the rows
+    List<Object> ids = <Object>[?(tempIdValue as Object?)];
+    if (ids.isEmpty && Auth.hasUserCache) {
+      ids = <Object>[for (Object? id in await pluck(primaryKey)) ?id];
+    }
+    Set<(String, Object)> users = await _usersFor(ids);
+    int count = await delete();
+    if (count > 0) await _forgetLater(connection, users);
+    return count;
+  }
+
+  /// runs the many-to-many write [write], and drops the users it can
+  /// touch: the users of this row before and after it
+  Future<R> _relationWrite<R>(Future<R> Function() write) async {
+    Object? id = tempIdValue;
+    List<Object> ids = <Object>[?id];
+    Set<(String, Object)> users = await _usersFor(ids);
+    R result = await write();
+    users.addAll(await _usersFor(ids));
+    await _forgetLater(connection, users);
+    return result;
+  }
+
+  /// `attach` of dox_orm, then the users of this row leave the auth
+  /// user cache after the commit.
+  /// ```
+  /// await role.attach('permissions', permission.id);
+  /// ```
+  Future<void> attach(
+    String relation,
+    dynamic ids, [
+    Map<String, dynamic> values = const <String, dynamic>{},
+  ]) {
+    return _relationWrite(
+      () => ManyToManyWrites<T>(this).attach(relation, ids, values),
+    );
+  }
+
+  /// `detach` of dox_orm (all rows when [ids] is not given), then the
+  /// users of this row leave the auth user cache after the commit.
+  Future<int> detach(String relation, [Object? ids = const _AllIds()]) {
+    return _relationWrite(
+      () => ids is _AllIds
+          ? ManyToManyWrites<T>(this).detach(relation)
+          : ManyToManyWrites<T>(this).detach(relation, ids),
+    );
+  }
+
+  /// `sync` of dox_orm, then the users of this row leave the auth user
+  /// cache after the commit.
+  Future<PivotSyncResult> sync(
+    String relation,
+    dynamic ids, {
+    bool detaching = true,
+  }) {
+    return _relationWrite(
+      () => ManyToManyWrites<T>(this).sync(relation, ids, detaching: detaching),
+    );
+  }
+
+  /// `syncWithoutDetaching` of dox_orm, then the users of this row leave
+  /// the auth user cache after the commit.
+  Future<PivotSyncResult> syncWithoutDetaching(String relation, dynamic ids) {
+    return sync(relation, ids, detaching: false);
+  }
+
+  /// `toggle` of dox_orm, then the users of this row leave the auth user
+  /// cache after the commit.
+  Future<PivotSyncResult> toggle(String relation, dynamic ids) {
+    return _relationWrite(
+      () => ManyToManyWrites<T>(this).toggle(relation, ids),
+    );
+  }
+}
+
+/// the default of [_PermissionModel.detach]: every related row
+class _AllIds {
+  const _AllIds();
 }
 
 /// the id of [row], which must be saved

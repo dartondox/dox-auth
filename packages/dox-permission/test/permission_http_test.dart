@@ -319,6 +319,35 @@ void main() {
       expect((await admin.get('/jwtadmin/archive')).status, 403);
     });
 
+    test('relation writes and a query delete drop the users', () async {
+      Permission archive = await Permission.findOrCreate('archive');
+      Role keeper = await Role.findOrCreate('keeper');
+      await keeper.givePermissionTo('archive');
+      await JwtUser(11).assignRole('keeper');
+      DoxTestClient user = client.withToken(tokenOf('jwt', 11));
+      Future<int> status() async => (await user.get('/jwt/archive')).status;
+      expect(await status(), 200);
+
+      await keeper.detach('permissions', archive.id);
+      expect(await status(), 403);
+      await keeper.sync('permissions', <int>[archive.id!]);
+      expect(await status(), 200);
+      await archive.toggle('roles', <int>[keeper.id!]);
+      expect(await status(), 403);
+      await archive.toggle('roles', <int>[keeper.id!]);
+      expect(await status(), 200);
+
+      // a query delete of the permission
+      await Permission().where('name', 'archive').delete();
+      expect(await status(), 403);
+      // a query delete of a role
+      await Permission.findOrCreate('archive');
+      await keeper.givePermissionTo('archive');
+      expect(await status(), 200);
+      await Role().where('name', 'keeper').delete();
+      expect(await status(), 403);
+    });
+
     test('another isolate with revocation off: the ttl is the bound', () async {
       Role reader = await Role.findOrCreate('reader');
       await reader.givePermissionTo('edit posts');

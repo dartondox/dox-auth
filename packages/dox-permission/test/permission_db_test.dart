@@ -515,6 +515,132 @@ void tests(String connection) {
       expect(await deleteOne('three'), plain + 2);
     });
 
+    test('relation writes: user reads only with a cache guard', () async {
+      Role editor = await Role.findByName('editor');
+      Permission publish = await Permission.findByName('publish');
+      await TestUser(1).assignRole('editor');
+      Future<int> writes() => queriesOf(() async {
+        await editor.detach('permissions', publish.id);
+        await editor.attach('permissions', publish.id);
+        await publish.detach('roles', editor.id);
+        await publish.attach('roles', editor.id);
+      });
+
+      int plain = await writes();
+      useGuard(JwtAuthDriver(secret: SecretKey('k' * 32)));
+      expect(await writes(), plain);
+      useGuard(
+        JwtAuthDriver(
+          secret: SecretKey('k' * 32),
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      // before and after each write: 1 query for a role, 2 for a
+      // permission (direct users, users through a role)
+      expect(await writes(), plain + 2 + 2 + 4 + 4);
+    });
+
+    test('relation writes change the rows like dox_orm', () async {
+      Role editor = await Role.findByName('editor');
+      Permission publish = await Permission.findByName('publish');
+      useGuard(
+        JwtAuthDriver(
+          secret: SecretKey('k' * 32),
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      expect(await editor.detach('permissions', publish.id), 0);
+      await editor.attach('permissions', publish.id);
+      expect(await editor.hasPermissionTo('publish'), isTrue);
+      PivotSyncResult synced = await editor.sync('permissions', <int>[
+        publish.id!,
+      ]);
+      expect(synced.detached, hasLength(2));
+      expect(await editor.permissionNames(), <String>['publish']);
+      await editor.syncWithoutDetaching('permissions', <int>[]);
+      expect(await editor.permissionNames(), <String>['publish']);
+      await publish.toggle('roles', <int>[editor.id!]);
+      expect(await editor.permissionNames(), isEmpty);
+      await editor.attach('permissions', publish.id);
+      expect(await editor.detach('permissions'), 1);
+      await expectLater(
+        editor.detach('nope', 1),
+        throwsA(isA<ArgumentError>()),
+      );
+    });
+
+    test('a query delete: user reads only with a cache guard', () async {
+      await TestUser(1).assignRole('editor');
+      Future<int> deleteRole(String name) async {
+        await Role.findOrCreate(name);
+        await TestUser(1).assignRole(name);
+        return queriesOf(() async {
+          expect(await Role().where('name', name).delete(), 1);
+        });
+      }
+
+      int plain = await deleteRole('one');
+      useGuard(JwtAuthDriver(secret: SecretKey('k' * 32)));
+      expect(await deleteRole('two'), plain);
+      useGuard(
+        JwtAuthDriver(
+          secret: SecretKey('k' * 32),
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      // the ids of the rows, then their users
+      expect(await deleteRole('three'), plain + 2);
+      expect(await Role().count(), 2);
+      expect(await TestUser(1).roleNames(), <String>['editor']);
+
+      await Permission.findOrCreate('gone');
+      await TestUser(1).givePermissionTo('gone');
+      expect(await Permission().where('name', 'gone').forceDelete(), 1);
+      expect(await Permission().where('name', 'gone').count(), 0);
+    });
+
+    test('a model on another connection reads and waits there', () async {
+      Schema other = Schema(SqlQueryBuilder().getDBDriver('sqlite_other'));
+      await PermissionTables.down(other);
+      await PermissionTables.up(other);
+      DBDriver db = SqlQueryBuilder().getDBDriver('sqlite_other');
+      await db.execute("INSERT INTO roles (id, name) VALUES (1, 'far')");
+      await db.execute("INSERT INTO permissions (id, name) VALUES (1, 'p')");
+      await db.execute(
+        'INSERT INTO user_roles (user_type, user_id, role_id) '
+        "VALUES ('users', 42, 1)",
+      );
+      RecordingHandler handler = RecordingHandler();
+      Dox().config = AppConfig(appKey: 'k' * 32, exceptionHandler: handler);
+      // every cache write fails, so each drop shows up as an error
+      useGuard(
+        JwtAuthDriver(
+          secret: SecretKey('k' * 32),
+          revocation: true,
+          revocationStore: 'missing',
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      List<String> seen = <String>[];
+      void onQuery(QueryEvent e) {
+        if (e.sql.contains('user_roles')) seen.add(e.connection);
+      }
+
+      SqlQueryBuilder().listen(onQuery);
+      addTearDown(() => SqlQueryBuilder().removeListener(onQuery));
+      Role far = (await (Role()..withConnection('sqlite_other'))
+          .where('name', 'far')
+          .getFirst())!;
+      await QueryBuilder.transaction(() async {
+        await far.attach('permissions', 1);
+        // the drop waits for the commit of sqlite_other
+        expect(handler.errors, isEmpty);
+      }, connection: 'sqlite_other');
+      expect(handler.errors, hasLength(1));
+      expect(seen, isNotEmpty);
+      expect(seen.toSet(), <String>{'sqlite_other'});
+    });
+
     test('a store error is reported, the role write stays', () async {
       RecordingHandler handler = RecordingHandler();
       Dox().config = AppConfig(appKey: 'k' * 32, exceptionHandler: handler);
