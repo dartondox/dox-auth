@@ -95,6 +95,18 @@ class AuthFlags {
       endSessionsOnPasswordChange = true;
 }
 
+/// A driver that keeps users in a cache, like `JwtAuthDriver` with
+/// `userCacheTtl`. `Auth.forgetCachedUser` uses it. A driver with no
+/// user cache does not implement it.
+abstract interface class UserCacheDriver {
+  /// true when this driver keeps users now (eg. `userCacheTtl` is set)
+  bool get cachesUsers;
+
+  /// Drop the user [id] of [guard] from the cache, so the next request
+  /// loads it again. It does not throw: a store error is reported.
+  Future<void> forgetCachedUser(Object id, String guard);
+}
+
 /// A driver checks tokens and logins for a guard.
 /// [guard] is the name of the guard in `AuthConfig.guards`.
 /// Use `AuthEngine().guard(guard).provider` to get its user provider.

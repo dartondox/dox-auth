@@ -1,0 +1,15 @@
+# dox_builder makes lib/src/models.g.dart for Role and Permission. Run
+# `dart run build_runner build` after a change to lib/src/models.dart and
+# commit the file. The app-wide files of dox_builder (container, DTOs,
+# OpenAPI, jobs) belong to an app, not to this package.
+targets:
+  $default:
+    builders:
+      dox_builder|openapi:
+        enabled: false
+      dox_builder|dtos:
+        enabled: false
+      dox_builder|container:
+        enabled: false
+      dox_builder|jobs:
+        enabled: false

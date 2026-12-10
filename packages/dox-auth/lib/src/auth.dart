@@ -552,6 +552,64 @@ class Auth implements IAuth {
     return _jwtDriver.forgetUser(id, _guard);
   }
 
+  /// Drop [user] from the user cache of every guard whose user model
+  /// has the same table, so the next request loads it again. Today only
+  /// `JwtAuthDriver` with `userCacheTtl` has a cache. With `revocation:
+  /// true` it reaches all isolates, else only this one. A package that
+  /// changes data kept on the user (like its roles) calls it. Does
+  /// nothing before `Auth.initialize`, or for a user with no id. It does
+  /// not throw when the cache store is down: the error is reported.
+  ///
+  /// The cache key is the id of the token, as it was stored. Load the
+  /// user before you change it when the id you have may differ in case
+  /// (eg. an upper-case uuid from a URL). Else this drops nothing, and
+  /// other requests see the change after `userCacheTtl`.
+  /// ```
+  /// await Auth.forgetCachedUser(user);
+  /// ```
+  static Future<void> forgetCachedUser(Model<dynamic> user) async {
+    Object? id = user.tempIdValue;
+    if (id != null) await forgetCachedUserById(user.tableName, id);
+  }
+
+  /// Like [forgetCachedUser], for the user [id] of the user table
+  /// [table], with no loaded model. For a package that knows only the
+  /// rows (like the users of a role).
+  /// ```
+  /// await Auth.forgetCachedUserById('users', 1);
+  /// ```
+  static Future<void> forgetCachedUserById(String table, Object id) async {
+    AuthEngine engine = AuthEngine();
+    if (!engine.isReady) return;
+    for (MapEntry<String, AuthGuard> entry in engine.config.guards.entries) {
+      AuthDriver driver = entry.value.driver;
+      if (driver is! UserCacheDriver ||
+          !(driver as UserCacheDriver).cachesUsers) {
+        continue;
+      }
+      Object? model = entry.value.provider.model();
+      if (model is Model<dynamic> && model.tableName == table) {
+        await (driver as UserCacheDriver).forgetCachedUser(id, entry.key);
+      }
+    }
+  }
+
+  /// true when a guard keeps users in a cache (a [UserCacheDriver] with
+  /// `cachesUsers`, like `JwtAuthDriver(userCacheTtl: ...)`). A package
+  /// can skip the work of [forgetCachedUserById] when it is false.
+  static bool get hasUserCache {
+    AuthEngine engine = AuthEngine();
+    if (!engine.isReady) return false;
+    for (AuthGuard guard in engine.config.guards.values) {
+      AuthDriver driver = guard.driver;
+      if (driver is UserCacheDriver &&
+          (driver as UserCacheDriver).cachesUsers) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   AccessTokenAuthDriver get _accessTokenDriver {
     AuthDriver driver = _driver;
     if (driver is AccessTokenAuthDriver) return driver;

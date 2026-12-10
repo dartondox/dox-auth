@@ -160,6 +160,7 @@ await Auth().forgetUser(id);       // drop the user from userCacheTtl
 ```
 
 - With revocation off, these three throw `StateError`.
+- `await Auth.forgetCachedUser(user)`: takes the user model, for every guard with the same users table. It does not throw. With revocation off, it reaches only this isolate.
 - Give auth its own cache store and never flush it. Use `redis` for many isolates or servers.
 - `JwtAuthDriver(minimalPayload: true)` puts only the user id in the token. The default token holds the user JSON, and anyone can read it.
 - After an `APP_KEY` change, put the old key in `AppConfig.previousKeys` so old tokens still work until they expire.
@@ -285,6 +286,7 @@ Route.put('/posts/{post}', <dynamic>[AuthMiddleware(), Can('update', param: 'pos
 - `param` uses the value of `Route.bind` for that route param.
 - A check may return `GateResponse.deny('Why')` to set the 403 message.
 - `Gate.before((User user, String ability) => user.isAdmin ? true : null)` decides first. Also `Gate.after`, `Gate.any`, `Gate.all`.
+- `Gate.fallback((User user, String ability) => ...)`: asked only for an ability that no gate and no policy (of any model) has, after every `Gate.before` gave null. True allows. Never for a guest. `dox_permission` uses it (see the `dox-permission-guide` skill).
 - A guest is denied, unless the user type is nullable: `(User? user, Post post)`.
 - `Gate.hasAbility<Post>(Ability.view)`: true when the policy of `Post` has the ability.
 - `Gate.policyOf<Post>()`: the policy of `Post`, or null.

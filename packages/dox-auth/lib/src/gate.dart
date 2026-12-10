@@ -12,6 +12,9 @@ typedef GateCheck<U, S> = FutureOr<Object> Function(U user, S subject);
 /// [GateResponse]) to decide at once, or `null` to go on.
 typedef GateBefore<U> = FutureOr<Object?> Function(U user, String ability);
 
+/// A [Gate.fallback] check. It gives true to allow.
+typedef GateFallback<U> = FutureOr<bool> Function(U user, String ability);
+
 /// A [Gate.after] hook. It sees the final answer of each check.
 typedef GateAfter<U> = FutureOr<void> Function(
   U user,
@@ -74,6 +77,7 @@ class Gate {
       <Type, Policy<dynamic, dynamic>>{};
   static final List<_Before<dynamic>> _befores = <_Before<dynamic>>[];
   static final List<_After<dynamic>> _afters = <_After<dynamic>>[];
+  static final List<_Fallback<dynamic>> _fallbacks = <_Fallback<dynamic>>[];
 
   /// Add the ability [ability]. [check] gets the user and the subject.
   /// The types come from the function, so a wrong user or subject type
@@ -137,6 +141,21 @@ class Gate {
     _befores.add(_Before<U>(hook));
   }
 
+  /// Ask [check] for an ability that nothing else knows: only when
+  /// every [before] hook gave null, no gate of [define] has the name and
+  /// no policy (of any model) has it. True allows. Else the check is
+  /// denied, as without a fallback. It runs only for users of type [U],
+  /// never for a guest. A package like dox_permission uses it, so a
+  /// permission can never skip a gate, a policy or a deny of [before].
+  /// ```
+  /// Gate.fallback(
+  ///   (User user, String ability) => user.abilities.contains(ability),
+  /// );
+  /// ```
+  static void fallback<U>(GateFallback<U> check) {
+    _fallbacks.add(_Fallback<U>(check));
+  }
+
   /// Run [hook] after every check, eg. to log it.
   /// It runs only for users of type [U]. It can not change the answer.
   static void after<U>(GateAfter<U> hook) {
@@ -149,6 +168,7 @@ class Gate {
     _policies.clear();
     _befores.clear();
     _afters.clear();
+    _fallbacks.clear();
   }
 
   /// The full answer of a check, with the reason when denied.
@@ -237,8 +257,21 @@ class Gate {
     }
 
     _Rule? gate = _gates[ability];
-    if (gate == null) return const GateResponse.deny();
-    return await gate.run(user, subject);
+    if (gate != null) return await gate.run(user, subject);
+    if (_fallbacks.isEmpty || _anyPolicyHas(ability)) {
+      return const GateResponse.deny();
+    }
+    for (_Fallback<dynamic> check in _fallbacks) {
+      if (await check.run(user, ability)) return const GateResponse.allow();
+    }
+    return const GateResponse.deny();
+  }
+
+  static bool _anyPolicyHas(String ability) {
+    for (Policy<dynamic, dynamic> policy in _policies.values) {
+      if (policy.has(ability)) return true;
+    }
+    return false;
   }
 }
 
@@ -267,6 +300,17 @@ class _Before<U> {
   FutureOr<Object?> run(Object? user, String ability) {
     if (user is! U) return null;
     return hook(user, ability);
+  }
+}
+
+class _Fallback<U> {
+  final GateFallback<U> check;
+
+  _Fallback(this.check);
+
+  FutureOr<bool> run(Object? user, String ability) {
+    if (user is! U || user == null) return false;
+    return check(user, ability);
   }
 }
 
