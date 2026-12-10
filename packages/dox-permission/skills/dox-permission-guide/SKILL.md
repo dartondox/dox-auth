@@ -59,7 +59,7 @@ await Role.findOrCreate('admin');
 
 - `findOrCreate(name)`: the row, made when it is not there. Safe to run again.
 - `findByName(name)`: throws `RoleNotFoundException` or `PermissionNotFoundException` when there is none.
-- A name has 1 to 255 characters, with no space at the start or end. Other names throw `ArgumentError`. `Admin` and `admin` are two names.
+- A name has 1 to 255 characters, with no space at the start or end. Other names throw `InvalidNameException` (an `ArgumentError`). `Admin` and `admin` are two names.
 
 ### 2. Permissions of a role
 
@@ -69,6 +69,7 @@ await editor.revokePermissionTo('edit posts');
 await editor.syncPermissions(<String>['edit posts']); // exactly this list
 await editor.hasPermissionTo('edit posts');           // bool
 await editor.permissionNames();                       // List<String>
+await editor.rename('writer');                        // NameTakenException when taken
 await editor.delete();                                // also takes it from every user
 ```
 
@@ -90,6 +91,65 @@ Pagination<Role> page = await Role()
 
 - A `Role` returned from a controller is JSON: `id`, `name`, `created_at`, `updated_at`, plus `permissions` when preloaded.
 - Change the permissions of a role with the methods of recipe 2, not through the relation.
+
+### 2c. A roles API (CRUD controller)
+
+Do not catch the errors of the package in the controller. Dox turns them into the HTTP answer.
+
+```dart
+@Inject()
+class RoleController {
+  Future<List<Role>> index(DoxRequest req) {
+    return Role().preload('permissions').orderBy('name').get();
+  }
+
+  Future<Role> store(DoxRequest req) async {
+    Role role = await Role.findOrCreate('${req.input('name')}');
+    await role.syncPermissions(_permissions(req));
+    return role;
+  }
+
+  Future<Role> update(DoxRequest req, String name) async {
+    Role role = await Role.findByName(name);
+    Object? newName = req.input('name');
+    if (newName is String) await role.rename(newName);
+    await role.syncPermissions(_permissions(req));
+    return role;
+  }
+
+  Future<Map<String, bool>> destroy(DoxRequest req, String name) async {
+    await (await Role.findByName(name)).delete();
+    return <String, bool>{'deleted': true};
+  }
+
+  List<String> _permissions(DoxRequest req) {
+    Object? names = req.input('permissions');
+    return names is List ? names.cast<String>() : <String>[];
+  }
+}
+```
+
+```dart
+List<dynamic> admin = <dynamic>[AuthMiddleware(), HasRole('admin')];
+
+Route.get('/roles', <dynamic>[...admin, (RoleController c) => c.index]);
+Route.post('/roles', <dynamic>[...admin, (RoleController c) => c.store]);
+Route.put('/roles/{name}', <dynamic>[
+  ...admin,
+  (RoleController c) => c.update,
+]);
+Route.delete('/roles/{name}', <dynamic>[
+  ...admin,
+  (RoleController c) => c.destroy,
+]);
+```
+
+Errors that the app does not catch:
+
+- `RoleNotFoundException`, `PermissionNotFoundException`: `404` (`role_not_found`, `permission_not_found`).
+- `InvalidNameException` (empty, a space at the start or end, more than 255 characters): `422` (`invalid_name`).
+- `NameTakenException` (a rename to a name that another row has): `409` (`name_taken`).
+- `rename(name)` works on a `Role` and on a `Permission`. A `save()` with a changed `name` runs the same checks.
 
 ### 3. Roles and direct permissions of a user
 
