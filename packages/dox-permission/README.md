@@ -150,6 +150,7 @@ await editor.syncPermissions(<String>['edit posts', 'delete posts']);
 
 await editor.hasPermissionTo('edit posts');
 await editor.permissionNames(); // [edit posts, delete posts]
+await editor.rename('writer'); // throws NameTakenException when the name is taken
 await editor.delete(); // also takes the role from every user
 ```
 
@@ -171,11 +172,77 @@ Pagination<Role> page = await Role()
 
 A role that a controller returns is JSON: `id`, `name`, `created_at` and `updated_at`, plus `permissions` when you preload them.
 
+### A roles API
+
+A controller for an admin page. It does not catch the errors of the package: Dox answers for them (see Errors).
+
+```dart
+@Inject()
+class RoleController {
+  Future<List<Role>> index(DoxRequest req) {
+    return Role().preload('permissions').orderBy('name').get();
+  }
+
+  Future<Role> store(DoxRequest req) async {
+    Role role = await Role.findOrCreate('${req.input('name')}');
+    await role.syncPermissions(_permissions(req));
+    return role;
+  }
+
+  Future<Role> update(DoxRequest req, String name) async {
+    Role role = await Role.findByName(name);
+    Object? newName = req.input('name');
+    if (newName is String) await role.rename(newName);
+    await role.syncPermissions(_permissions(req));
+    return role;
+  }
+
+  Future<Map<String, bool>> destroy(DoxRequest req, String name) async {
+    await (await Role.findByName(name)).delete();
+    return <String, bool>{'deleted': true};
+  }
+
+  List<String> _permissions(DoxRequest req) {
+    Object? names = req.input('permissions');
+    return names is List ? names.cast<String>() : <String>[];
+  }
+}
+```
+
+```dart
+List<dynamic> admin = <dynamic>[AuthMiddleware(), HasRole('admin')];
+
+Route.get('/roles', <dynamic>[...admin, (RoleController c) => c.index]);
+Route.post('/roles', <dynamic>[...admin, (RoleController c) => c.store]);
+Route.put('/roles/{name}', <dynamic>[
+  ...admin,
+  (RoleController c) => c.update,
+]);
+Route.delete('/roles/{name}', <dynamic>[
+  ...admin,
+  (RoleController c) => c.destroy,
+]);
+```
+
+### Errors
+
+When your code does not catch an error of the package, the client gets this answer:
+
+| Error | Status | When |
+| --- | --- | --- |
+| `RoleNotFoundException` | 404 | No role has the name. |
+| `PermissionNotFoundException` | 404 | No permission has the name. |
+| `InvalidNameException` | 422 | The name is empty, has a space at the start or end, or has more than 255 characters. |
+| `NameTakenException` | 409 | A rename to a name that another role or permission has. |
+
+The JSON has a `code` and a `message`: `role_not_found`, `permission_not_found`, `invalid_name` or `name_taken`.
+
 ### Names
 
 - A write with a name that is not in the database throws `RoleNotFoundException` or `PermissionNotFoundException`. Its `names` has the names that were not found. A check with such a name gives false.
-- A name has 1 to 255 characters, with no space at the start or end. Other names throw an `ArgumentError` in a write or a create.
+- A name has 1 to 255 characters, with no space at the start or end. Other names throw an `InvalidNameException` (an `ArgumentError`) in a write or a create.
 - Names are exact: `Admin` and `admin` are two names.
+- `rename(name)` works on a `Role` and on a `Permission`. The users and roles that have it keep it. A `save()` with a changed `name` runs the same checks.
 - A sync runs in one transaction. When a name is not found, nothing changes.
 - All user models share the roles and the permissions. If `User` and `Admin` both use the role `editor`, a change to its permissions changes both.
 
