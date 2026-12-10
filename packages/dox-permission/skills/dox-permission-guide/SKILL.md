@@ -89,7 +89,6 @@ Pagination<Role> page = await Role()
 ```
 
 - A `Role` returned from a controller is JSON: `id`, `name`, `created_at`, `updated_at`, plus `permissions` when preloaded.
-- With a named connection, start a query with `Role().withConnection('mysql')`.
 - Change the permissions of a role with the methods of recipe 2, not through the relation.
 
 ### 3. Roles and direct permissions of a user

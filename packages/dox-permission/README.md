@@ -169,7 +169,7 @@ Pagination<Role> page = await Role()
     .paginate(currentPage: 1, perPage: 20);
 ```
 
-A role that a controller returns is JSON: `id`, `name`, `created_at` and `updated_at`, plus `permissions` when you preload them. When the tables are on a named connection, start a query with `Role().withConnection('mysql')`.
+A role that a controller returns is JSON: `id`, `name`, `created_at` and `updated_at`, plus `permissions` when you preload them.
 
 ### Names
 
