@@ -12,7 +12,7 @@ Source code: [github.com/dartondox/dox-auth](https://github.com/dartondox/dox-au
 
 ```bash
 dart pub add dox_permission
-dox permission:table --users-table=users
+dox permission:table
 dox migrate
 ```
 
@@ -22,8 +22,6 @@ Flags:
 
 - `--uuid`: for users with uuid ids (`uuidIds: true`).
 - `--string-ids`: for users with text ids (`stringIds: true`).
-- `--users-table=users`: adds a foreign key to this table (`usersTable:`). Then the roles of a deleted user are deleted too. Use it only when all users are in that one table.
-- `--users-key=uid`: the key column of the users table, when it is not `id` (`usersKey:`).
 
 The command does not overwrite: when a `create_permission_tables` migration is already there, it prints so and stops. You can also write the migration by hand. `PermissionTables` makes the tables:
 
@@ -35,7 +33,7 @@ import 'package:dox_permission/dox_permission.dart';
 class CreatePermissionTables extends Migration {
   @override
   Future<void> up(Schema schema) async {
-    await PermissionTables.up(schema, usersTable: 'users');
+    await PermissionTables.up(schema);
   }
 
   @override
@@ -44,6 +42,12 @@ class CreatePermissionTables extends Migration {
   }
 }
 ```
+
+### Foreign key to the users table
+
+`dox permission:table --users-table=users` adds a foreign key from the role and permission rows of a user to the users table (`usersTable:`). Then the database removes these rows when the user row is deleted, also by a query delete or plain SQL. `--users-key=uid` gives the key column, when it is not `id` (`usersKey:`).
+
+Use it only when all users are in that one table. It does not work with more than one user model: a role for an admin fails when no user has the same id, and a delete of a user also removes the rows of the admin with the same id.
 
 ## Use it
 
@@ -100,7 +104,7 @@ Route.get('/admin', <dynamic>[
 
 ## Features
 
-- `Role` and `Permission` models with `findOrCreate(name)` and `findByName(name)`.
+- `Role` and `Permission` models with `findOrCreate(name)` and `findByName(name)`, the relations `Role.permissions` and `Permission.roles`, and the normal model queries.
 - A role has permissions: `givePermissionTo`, `revokePermissionTo`, `syncPermissions`, `hasPermissionTo` and `permissionNames`.
 - The `HasRoles` mixin gives a user model roles and direct permissions.
 - `Can`, `req.can()`, `req.cannot()`, `req.authorize()` and `Gate.allows()` of `dox_auth` check the permissions. You do not change your routes.
@@ -148,6 +152,24 @@ await editor.hasPermissionTo('edit posts');
 await editor.permissionNames(); // [edit posts, delete posts]
 await editor.delete(); // also takes the role from every user
 ```
+
+### List roles and permissions
+
+`Role` and `Permission` are `dox_orm` models, so the model queries work on them:
+
+```dart
+List<Role> roles = await Role().preload('permissions').get();
+roles.first.permissions; // List<Permission>
+List<Permission> all = await Permission().preload('roles').get();
+
+List<Role> found = await Role().where('name', 'editor').get();
+int total = await Role().count();
+Pagination<Role> page = await Role()
+    .orderBy('name')
+    .paginate(currentPage: 1, perPage: 20);
+```
+
+A role that a controller returns is JSON: `id`, `name`, `created_at` and `updated_at`, plus `permissions` when you preload them. When the tables are on a named connection, start a query with `Role().withConnection('mysql')`.
 
 ### Names
 
@@ -215,7 +237,7 @@ With `JwtAuthDriver(userCacheTtl: ...)`, requests share one user model for that 
 
 - Each change through this package drops the users that it changes from that cache, after the commit. This is true for a write through the user model, a change to the permissions of a role, and a delete of a role or a permission.
 - With `revocation: true`, the next request on every isolate and server loads these users again. With revocation off, only the isolate of the change does. The others see the change after `userCacheTtl`. So turn on `revocation`.
-- `await role.forgetCachedUsers()` drops every user of the role from the cache. Call it after you change the tables by hand, for example in SQL. It does not throw.
+- `await role.forgetCachedUsers()` drops the users that have the role at that time from the cache. Call it after you change the permissions of a role by hand, for example in SQL. It does not throw. For a user whose `user_roles` row you removed by hand, call `await Auth.forgetCachedUser(user)` for that user.
 - The cache key is the user id as it was stored at login. When the id you have can differ in case, like an upper-case uuid from a URL, load the user first and change that model.
 
 ### Delete a user
@@ -223,7 +245,7 @@ With `JwtAuthDriver(userCacheTtl: ...)`, requests share one user model for that 
 - `user.delete()` and `user.forceDelete()` also remove the role and permission rows of the user. Then a new user with the same id does not get them.
 - A soft delete keeps the rows, for a restore.
 - A model that overrides `delete()` or `forceDelete()` must call `super`.
-- A query delete (`User().where('id', 1).delete()`) or plain SQL does not remove the rows. Use `--users-table` (a foreign key), or remove the rows yourself.
+- A query delete (`User().where('id', 1).delete()`) or plain SQL does not remove the rows. Remove the rows yourself, or use `--users-table` when all users are in one table.
 
 ### User ids
 

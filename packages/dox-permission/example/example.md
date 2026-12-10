@@ -8,7 +8,7 @@ a seeder and routes. The full guide is on
 
 ```bash
 dart pub add dox_permission
-dox permission:table --users-table=users
+dox permission:table
 dox migrate
 ```
 
