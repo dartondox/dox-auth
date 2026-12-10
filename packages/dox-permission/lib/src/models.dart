@@ -19,7 +19,7 @@ part 'models.g.dart';
 /// (`JwtAuthDriver(userCacheTtl: ...)`) after the commit. See
 /// [forgetCachedUsers].
 @DoxModel(table: PermissionTables.roles)
-class Role extends RoleGenerator {
+class Role extends RoleGenerator with _PermissionConnection<Role> {
   /// the unique name
   @Column()
   String? name;
@@ -39,27 +39,6 @@ class Role extends RoleGenerator {
   List<Permission> permissions = <Permission>[];
 
   int get _id => _savedId(this);
-
-  // Queries of this model (and its relations) use Permissions.connection
-  // when the app set none with withConnection. An explicit one wins.
-  // ponytail: in the class, not a mixin: dox_builder makes no fast
-  // writeJson() for a model with a mixin on Model. Same code in Role and
-  // Permission; a @DoxModel connection option in dox_orm would replace it.
-  String? _own;
-
-  @override
-  String? get connection => _own ?? Permissions.connection;
-
-  @override
-  set connection(String? value) => _own = value;
-
-  /// A relation query takes the connection of its owner when the app set
-  /// none for it, also when `Permissions.connection` is set.
-  @override
-  void useConnectionOf(QueryBuilder<dynamic> from) {
-    _own ??= from.connection;
-    super.useConnectionOf(from);
-  }
 
   /// The role named [name]. It throws [RoleNotFoundException] when there
   /// is none.
@@ -219,7 +198,8 @@ class Role extends RoleGenerator {
 /// await Permission.findOrCreate('edit posts');
 /// ```
 @DoxModel(table: PermissionTables.permissions)
-class Permission extends PermissionGenerator {
+class Permission extends PermissionGenerator
+    with _PermissionConnection<Permission> {
   /// the unique name
   @Column()
   String? name;
@@ -239,27 +219,6 @@ class Permission extends PermissionGenerator {
   List<Role> roles = <Role>[];
 
   int get _id => _savedId(this);
-
-  // Queries of this model (and its relations) use Permissions.connection
-  // when the app set none with withConnection. An explicit one wins.
-  // ponytail: in the class, not a mixin: dox_builder makes no fast
-  // writeJson() for a model with a mixin on Model. Same code in Role and
-  // Permission; a @DoxModel connection option in dox_orm would replace it.
-  String? _own;
-
-  @override
-  String? get connection => _own ?? Permissions.connection;
-
-  @override
-  set connection(String? value) => _own = value;
-
-  /// A relation query takes the connection of its owner when the app set
-  /// none for it, also when `Permissions.connection` is set.
-  @override
-  void useConnectionOf(QueryBuilder<dynamic> from) {
-    _own ??= from.connection;
-    super.useConnectionOf(from);
-  }
 
   /// The permission named [name]. It throws [PermissionNotFoundException]
   /// when there is none.
@@ -343,6 +302,28 @@ Future<void> _forgetLater(Set<(String, Object)> users) async {
       await Auth.forgetCachedUserById(user.$1, user.$2);
     }
   }, connection: Permissions.connection);
+}
+
+/// Queries of [Role] and [Permission] (and their relations) use
+/// `Permissions.connection` when the app set no connection with
+/// `withConnection`. An explicit connection wins.
+// ponytail: a @DoxModel connection option in dox_orm would replace it
+mixin _PermissionConnection<T> on Model<T> {
+  String? _own;
+
+  @override
+  String? get connection => _own ?? Permissions.connection;
+
+  @override
+  set connection(String? value) => _own = value;
+
+  /// A relation query takes the connection of its owner when the app set
+  /// none for it, also when `Permissions.connection` is set.
+  @override
+  void useConnectionOf(QueryBuilder<dynamic> from) {
+    _own ??= from.connection;
+    super.useConnectionOf(from);
+  }
 }
 
 /// the id of [row], which must be saved

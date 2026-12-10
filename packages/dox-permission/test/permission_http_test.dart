@@ -1,4 +1,6 @@
 // ignore_for_file: depend_on_referenced_packages
+import 'dart:convert';
+
 import 'package:dox_auth/dox_auth.dart';
 import 'package:dox_core/dox_core.dart';
 import 'package:dox_core/testing.dart';
@@ -360,5 +362,18 @@ void main() {
       perms.map((dynamic p) => (p as Map<String, dynamic>)['name']),
       <String>['edit posts'],
     );
+  });
+
+  test('Role and Permission keep the fast JSON writer', () async {
+    Role role = (await Role()
+        .preload('permissions')
+        .where('name', 'editor')
+        .getFirst())!;
+    expect(role, isA<JsonWritable>());
+    expect(Permission(), isA<JsonWritable>());
+    // the fast writer gives the same bytes as toJson()
+    expect(utf8.decode(JSON.bytes(role)), JSON.stringify(role));
+    Role plain = await Role.findByName('editor');
+    expect(utf8.decode(JSON.bytes(plain)), JSON.stringify(plain));
   });
 }
