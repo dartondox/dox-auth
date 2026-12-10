@@ -81,11 +81,7 @@ class Store {
   /// IGNORE would cut it).
   static void checkName(String name) {
     if (name.isEmpty || name.length > 255 || name != name.trim()) {
-      throw ArgumentError.value(
-        name,
-        'name',
-        'needs 1 to 255 characters, with no space at the start or end',
-      );
+      throw InvalidNameException(name);
     }
   }
 

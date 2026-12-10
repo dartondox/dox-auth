@@ -1,4 +1,6 @@
 // ignore_for_file: depend_on_referenced_packages
+import 'dart:io' show HttpStatus;
+
 import 'package:dox_auth/dox_auth.dart';
 import 'package:dox_core/dox_core.dart';
 
@@ -67,12 +69,18 @@ class PermissionProvider extends DoxProvider {
 }
 
 /// A role name that is not in the `roles` table. Make the role first
-/// with `Role.findOrCreate`.
-class RoleNotFoundException implements Exception {
+/// with `Role.findOrCreate`. When a controller does not catch it, the
+/// answer is 404 `{"code": "role_not_found", "message": "No role named
+/// x."}`.
+class RoleNotFoundException extends IHttpException implements Exception {
   /// the names that were not found
   final List<String> names;
 
-  const RoleNotFoundException(this.names);
+  RoleNotFoundException(this.names) {
+    code = HttpStatus.notFound;
+    errorCode = 'role_not_found';
+    message = 'No role named ${names.join(', ')}.';
+  }
 
   @override
   String toString() =>
@@ -81,15 +89,73 @@ class RoleNotFoundException implements Exception {
 }
 
 /// A permission name that is not in the `permissions` table. Make the
-/// permission first with `Permission.findOrCreate`.
-class PermissionNotFoundException implements Exception {
+/// permission first with `Permission.findOrCreate`. When a controller
+/// does not catch it, the answer is 404 `{"code":
+/// "permission_not_found", ...}`.
+class PermissionNotFoundException extends IHttpException implements Exception {
   /// the names that were not found
   final List<String> names;
 
-  const PermissionNotFoundException(this.names);
+  PermissionNotFoundException(this.names) {
+    code = HttpStatus.notFound;
+    errorCode = 'permission_not_found';
+    message = 'No permission named ${names.join(', ')}.';
+  }
 
   @override
   String toString() =>
       'PermissionNotFoundException: no permission named ${names.join(', ')}. '
       'Make it first with Permission.findOrCreate().';
+}
+
+/// A role or permission name that is empty, has a space at the start or
+/// end, or is longer than 255 characters. It is an [ArgumentError], so
+/// code that catches one keeps working. When a controller does not catch
+/// it, the answer is 422 `{"code": "invalid_name", ...}`.
+class InvalidNameException extends ArgumentError implements IHttpException {
+  InvalidNameException(String name)
+    : super.value(
+        name,
+        'name',
+        'needs 1 to 255 characters, with no space at the start or end',
+      );
+
+  @override
+  int code = 422;
+
+  @override
+  String errorCode = 'invalid_name';
+
+  // ponytail: IHttpException has a message field; the one of
+  // ArgumentError is final, so this setter does nothing
+  @override
+  set message(dynamic value) {}
+
+  @override
+  dynamic toResponse() => <String, String>{
+    'code': errorCode,
+    'message':
+        'A name needs 1 to 255 characters, with no space at the '
+        'start or end.',
+  };
+}
+
+/// A rename to a name that another role (or permission) has. When a
+/// controller does not catch it, the answer is 409 `{"code":
+/// "name_taken", ...}`.
+class NameTakenException extends IHttpException implements Exception {
+  /// the name that is taken
+  final String name;
+
+  /// `role` or `permission`
+  final String kind;
+
+  NameTakenException(this.kind, this.name) {
+    code = HttpStatus.conflict;
+    errorCode = 'name_taken';
+    message = 'A $kind named $name already exists.';
+  }
+
+  @override
+  String toString() => 'NameTakenException: $message';
 }
