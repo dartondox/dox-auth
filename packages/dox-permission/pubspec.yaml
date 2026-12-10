@@ -14,6 +14,9 @@ dependencies:
   dox_orm: ^3.2.0
 
 dev_dependencies:
+  # makes lib/src/models.g.dart (committed): dart run build_runner build
+  build_runner: ^2.17.1
+  dox_builder: ^3.2.4
   lints: ^6.1.0
   test: ^1.33.0
 

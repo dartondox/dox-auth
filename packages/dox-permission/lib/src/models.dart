@@ -6,6 +6,8 @@ import 'permission_tables.dart';
 import 'permissions.dart';
 import 'store.dart';
 
+part 'models.g.dart';
+
 /// A role, like `admin`. It has permissions, and users have roles.
 /// ```
 /// Role admin = await Role.findOrCreate('admin');
@@ -16,12 +18,27 @@ import 'store.dart';
 /// drops the users of the role from the auth user cache
 /// (`JwtAuthDriver(userCacheTtl: ...)`) after the commit. See
 /// [forgetCachedUsers].
-class Role extends _Named<Role> {
-  @override
-  String get tableName => PermissionTables.roles;
+@DoxModel(table: PermissionTables.roles)
+class Role extends RoleGenerator {
+  /// the unique name
+  @Column()
+  String? name;
 
-  @override
-  Role _blank() => Role();
+  /// The permissions of this role. Load them with `preload`:
+  /// ```
+  /// List<Role> roles = await Role().preload('permissions').get();
+  /// ```
+  @ManyToMany(
+    Permission,
+    pivotTable: PermissionTables.rolePermissions,
+    localKey: 'id',
+    relatedKey: 'id',
+    pivotForeignKey: 'role_id',
+    pivotRelatedForeignKey: 'permission_id',
+  )
+  List<Permission> permissions = <Permission>[];
+
+  int get _id => _savedId(this);
 
   /// The role named [name]. It throws [RoleNotFoundException] when there
   /// is none.
@@ -55,7 +72,12 @@ class Role extends _Named<Role> {
   /// Drops every user of this role from the auth user cache, so their
   /// next request loads them (and their permissions) again. The
   /// permission writes of this class and a delete of the role call it
-  /// for you. Call it yourself after you change the tables by hand.
+  /// for you. Call it yourself after you change the permissions of the
+  /// role by hand.
+  ///
+  /// It reads the users that HAVE the role now (the `user_roles` rows).
+  /// A user whose row you removed by hand is not found: call
+  /// `Auth.forgetCachedUser(user)` for that user.
   /// With `revocation: true` it reaches all isolates, else only this
   /// one: the others see the change after `userCacheTtl`.
   ///
@@ -178,12 +200,27 @@ class Role extends _Named<Role> {
 /// ```
 /// await Permission.findOrCreate('edit posts');
 /// ```
-class Permission extends _Named<Permission> {
-  @override
-  String get tableName => PermissionTables.permissions;
+@DoxModel(table: PermissionTables.permissions)
+class Permission extends PermissionGenerator {
+  /// the unique name
+  @Column()
+  String? name;
 
-  @override
-  Permission _blank() => Permission();
+  /// The roles that have this permission. Load them with `preload`:
+  /// ```
+  /// List<Permission> all = await Permission().preload('roles').get();
+  /// ```
+  @ManyToMany(
+    Role,
+    pivotTable: PermissionTables.rolePermissions,
+    localKey: 'id',
+    relatedKey: 'id',
+    pivotForeignKey: 'permission_id',
+    pivotRelatedForeignKey: 'role_id',
+  )
+  List<Role> roles = <Role>[];
+
+  int get _id => _savedId(this);
 
   /// The permission named [name]. It throws [PermissionNotFoundException]
   /// when there is none.
@@ -273,83 +310,9 @@ Future<void> _forgetLater(Set<(String, Object)> users) async {
   }, connection: Permissions.connection);
 }
 
-/// a row with `id`, `name` and timestamps
-abstract class _Named<T> extends Model<T> {
-  int? get id => tempIdValue as int?;
-  set id(int? value) => tempIdValue = value;
-
-  /// the unique name
-  String? name;
-
-  T _blank();
-
-  int get _id {
-    int? value = id;
-    if (value == null) {
-      throw StateError('Save the $runtimeType first: it has no id.');
-    }
-    return value;
-  }
-
-  @override
-  bool get readsRowDates => true;
-
-  @override
-  List<String> get tableColumns => const <String>[
-    'id',
-    'name',
-    'created_at',
-    'updated_at',
-  ];
-
-  @override
-  T fromMap(Map<String, dynamic> m) {
-    T row = _blank();
-    (row as _Named<T>)
-      ..id = m['id'] == null ? null : Store.toInt(m['id'])
-      ..name = m['name'] as String?
-      ..createdAt = _date(m['created_at'])
-      ..updatedAt = _date(m['updated_at']);
-    return row;
-  }
-
-  static DateTime? _date(Object? value) => switch (value) {
-    DateTime v => v,
-    String v => DateTime.parse(v),
-    _ => null,
-  };
-
-  @override
-  Map<String, dynamic> columnsToMap() => <String, dynamic>{
-    'id': id,
-    'name': name,
-    'created_at': createdAt?.toIso8601String(),
-    'updated_at': updatedAt?.toIso8601String(),
-  };
-
-  @override
-  Map<String, dynamic> convertToMap(dynamic i) => columnsToMap();
-
-  @override
-  bool setColumnValue(String column, dynamic value) {
-    switch (column) {
-      case 'id':
-        if (value is! int?) return false;
-        id = value;
-        return true;
-      case 'name':
-        if (value is! String?) return false;
-        name = value;
-        return true;
-      case 'created_at':
-        if (value is! DateTime?) return false;
-        createdAt = value;
-        return true;
-      case 'updated_at':
-        if (value is! DateTime?) return false;
-        updatedAt = value;
-        return true;
-    }
-    return false;
-  }
+/// the id of [row], which must be saved
+int _savedId(Model<dynamic> row) {
+  Object? id = row.tempIdValue;
+  if (id is int) return id;
+  throw StateError('Save the ${row.runtimeType} first: it has no id.');
 }

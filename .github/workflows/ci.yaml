@@ -58,6 +58,18 @@ jobs:
       # Pub workspace: one `dart pub get` at the root links all packages.
       # On a tag it waits for a just-published version on pub.dev.
       - run: ci/pub-get-retry.sh
+      # The models of dox_permission are made by dox_builder and committed.
+      # Make them again: a change means the committed file is stale.
+      - name: Generated models are up to date
+        working-directory: packages/dox-permission
+        run: |
+          dart run build_runner build
+          if [ -n "$(git status --porcelain lib)" ]; then
+            git status --porcelain lib
+            git diff lib
+            echo "::error::Run dart run build_runner build in packages/dox-permission and commit the result."
+            exit 1
+          fi
       - run: dart format --output=none --set-exit-if-changed .
       - run: dart analyze --fatal-infos packages
       - name: Publish order

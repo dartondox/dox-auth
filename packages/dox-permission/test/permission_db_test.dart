@@ -353,6 +353,57 @@ void tests(String connection) {
     expect(user.checks, 2);
   });
 
+  group('generated models', () {
+    Role roles() => Role()..withConnection(connection);
+    Permission perms() => Permission()..withConnection(connection);
+
+    test('preload permissions of roles', () async {
+      List<Role> list = await roles()
+          .preload('permissions')
+          .orderBy('name')
+          .get();
+      expect(list.map((Role r) => r.name), <String>['admin', 'editor']);
+      expect(list[0].permissions, isEmpty);
+      expect(
+        list[1].permissions.map((Permission p) => p.name).toList()..sort(),
+        <String>['delete posts', 'edit posts'],
+      );
+    });
+
+    test('preload roles of permissions', () async {
+      await (await Role.findByName('admin')).givePermissionTo('edit posts');
+      List<Permission> list = await perms()
+          .preload('roles')
+          .orderBy('name')
+          .get();
+      Map<String, List<String>> byName = <String, List<String>>{
+        for (Permission p in list)
+          p.name!: p.roles.map((Role r) => r.name!).toList()..sort(),
+      };
+      expect(byName, <String, List<String>>{
+        'delete posts': <String>['editor'],
+        'edit posts': <String>['admin', 'editor'],
+        'publish': <String>[],
+      });
+    });
+
+    test('queries on the named connection', () async {
+      List<Role> found = await roles().where('name', 'editor').get();
+      expect(found.single.name, 'editor');
+      expect(found.single.id, isA<int>());
+      expect(found.single.createdAt, isNotNull);
+      expect(await roles().count(), 2);
+      Pagination<Role> page = await roles()
+          .orderBy('name')
+          .paginate(currentPage: 2, perPage: 1);
+      expect(page.total, 2);
+      expect(page.data.single.name, 'editor');
+      // the models of the helpers use the connection too
+      expect((await Role.findByName('editor')).name, 'editor');
+      expect(await Permission().withConnection(connection).count(), 3);
+    });
+  });
+
   group('role writes and the user cache', () {
     void useGuard(JwtAuthDriver driver) {
       Auth.initialize(

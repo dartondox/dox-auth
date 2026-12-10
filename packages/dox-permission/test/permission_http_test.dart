@@ -89,6 +89,18 @@ class RoleRouter extends Router {
         (DoxRequest r) => 'ok',
       ]);
     }
+    Route.get('roles/{name}', (DoxRequest req, String name) async {
+      Role role = await Role.findByName(name);
+      return req.input('preload') == null
+            ? role
+            : (await Role()
+                  .preload('permissions')
+                  .where('name', name)
+                  .getFirst())!
+        ..permissions.sort(
+          (Permission a, Permission b) => a.name!.compareTo(b.name!),
+        );
+    });
     Route.get('helpers', <dynamic>[
       open,
       (DoxRequest req) async {
@@ -326,5 +338,27 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 400));
       expect(await can(), isFalse);
     });
+  });
+
+  test('a Role as a JSON answer, with and without permissions', () async {
+    TestResponse plain = await client.get('/roles/editor');
+    expect(plain.status, 200);
+    Map<String, dynamic> role = plain.json as Map<String, dynamic>;
+    expect(role.keys.toSet(), <String>{
+      'id',
+      'name',
+      'created_at',
+      'updated_at',
+    });
+    expect(role['name'], 'editor');
+    expect(role['id'], isA<int>());
+
+    TestResponse loaded = await client.get('/roles/editor?preload=1');
+    Map<String, dynamic> withPerms = loaded.json as Map<String, dynamic>;
+    List<dynamic> perms = withPerms['permissions'] as List<dynamic>;
+    expect(
+      perms.map((dynamic p) => (p as Map<String, dynamic>)['name']),
+      <String>['edit posts'],
+    );
   });
 }
