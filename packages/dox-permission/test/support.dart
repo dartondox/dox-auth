@@ -16,6 +16,12 @@ DatabaseConfig dbConfig = DatabaseConfig(
       database: ':memory:',
       debug: false,
     ),
+    // an empty second database, to check that withConnection wins
+    'sqlite_other': ConnectionConfig(
+      driver: Driver.sqlite,
+      database: ':memory:',
+      debug: false,
+    ),
     'postgres': ConnectionConfig(
       driver: Driver.postgres,
       host: '127.0.0.1',

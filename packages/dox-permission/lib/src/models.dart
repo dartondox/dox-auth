@@ -40,6 +40,27 @@ class Role extends RoleGenerator {
 
   int get _id => _savedId(this);
 
+  // Queries of this model (and its relations) use Permissions.connection
+  // when the app set none with withConnection. An explicit one wins.
+  // ponytail: in the class, not a mixin: dox_builder makes no fast
+  // writeJson() for a model with a mixin on Model. Same code in Role and
+  // Permission; a @DoxModel connection option in dox_orm would replace it.
+  String? _own;
+
+  @override
+  String? get connection => _own ?? Permissions.connection;
+
+  @override
+  set connection(String? value) => _own = value;
+
+  /// A relation query takes the connection of its owner when the app set
+  /// none for it, also when `Permissions.connection` is set.
+  @override
+  void useConnectionOf(QueryBuilder<dynamic> from) {
+    _own ??= from.connection;
+    super.useConnectionOf(from);
+  }
+
   /// The role named [name]. It throws [RoleNotFoundException] when there
   /// is none.
   /// ```
@@ -62,10 +83,7 @@ class Role extends RoleGenerator {
     return findByName(name);
   }
 
-  static Model<Role> _query() {
-    String? c = Permissions.connection;
-    return c == null ? Role() : (Role()..withConnection(c));
-  }
+  static Model<Role> _query() => Role();
 
   Map<String, Object> get _owner => <String, Object>{'role_id': _id};
 
@@ -222,14 +240,31 @@ class Permission extends PermissionGenerator {
 
   int get _id => _savedId(this);
 
+  // Queries of this model (and its relations) use Permissions.connection
+  // when the app set none with withConnection. An explicit one wins.
+  // ponytail: in the class, not a mixin: dox_builder makes no fast
+  // writeJson() for a model with a mixin on Model. Same code in Role and
+  // Permission; a @DoxModel connection option in dox_orm would replace it.
+  String? _own;
+
+  @override
+  String? get connection => _own ?? Permissions.connection;
+
+  @override
+  set connection(String? value) => _own = value;
+
+  /// A relation query takes the connection of its owner when the app set
+  /// none for it, also when `Permissions.connection` is set.
+  @override
+  void useConnectionOf(QueryBuilder<dynamic> from) {
+    _own ??= from.connection;
+    super.useConnectionOf(from);
+  }
+
   /// The permission named [name]. It throws [PermissionNotFoundException]
   /// when there is none.
   static Future<Permission> findByName(String name) async {
-    String? c = Permissions.connection;
-    Model<Permission> q = c == null
-        ? Permission()
-        : (Permission()..withConnection(c));
-    Permission? found = await q.where('name', name).getFirst();
+    Permission? found = await Permission().where('name', name).getFirst();
     if (found == null || found.name != name) {
       throw PermissionNotFoundException(<String>[name]);
     }

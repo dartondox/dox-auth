@@ -357,6 +357,53 @@ void tests(String connection) {
     Role roles() => Role()..withConnection(connection);
     Permission perms() => Permission()..withConnection(connection);
 
+    test('Role and Permission use Permissions.connection', () async {
+      expect(Permissions.connection, connection);
+      // only in this database: the default one (sqlite) does not have it
+      await Role.findOrCreate('only-$connection');
+      expect(await Role().where('name', 'only-$connection').count(), 1);
+      await (await Role.findByName('only-$connection')).delete();
+      expect(await Role().count(), 2);
+      expect(await Permission().count(), 3);
+      List<Role> all = await Role().orderBy('name').get();
+      expect(all.map((Role r) => r.name), <String>['admin', 'editor']);
+      Pagination<Role> page = await Role()
+          .orderBy('name')
+          .paginate(currentPage: 1, perPage: 1);
+      expect(page.total, 2);
+      expect(page.data.single.name, 'admin');
+      Role editor = (await Role()
+          .preload('permissions')
+          .where('name', 'editor')
+          .getFirst())!;
+      expect(editor.permissions, hasLength(2));
+      List<Permission> perms = await Permission().preload('roles').get();
+      expect(perms.expand((Permission p) => p.roles), hasLength(2));
+    });
+
+    test('an explicit withConnection wins', () async {
+      Schema other = Schema(SqlQueryBuilder().getDBDriver('sqlite_other'));
+      await PermissionTables.down(other);
+      await PermissionTables.up(other);
+      DBDriver db = SqlQueryBuilder().getDBDriver('sqlite_other');
+      await db.execute("INSERT INTO roles (id, name) VALUES (1, 'other-role')");
+      await db.execute(
+        "INSERT INTO permissions (id, name) VALUES (1, 'other-perm')",
+      );
+      await db.execute(
+        'INSERT INTO role_permissions (role_id, permission_id) VALUES (1, 1)',
+      );
+      List<Role> found = await (Role()..withConnection('sqlite_other'))
+          .preload('permissions')
+          .get();
+      expect(found.single.name, 'other-role');
+      expect(found.single.permissions.single.name, 'other-perm');
+      // the rows keep it: a later query on them uses it too
+      expect(found.single.connection, 'sqlite_other');
+      expect(found.single.permissions.single.connection, 'sqlite_other');
+      expect(await (Role()..withConnection('sqlite_other')).count(), 1);
+    });
+
     test('preload permissions of roles', () async {
       List<Role> list = await roles()
           .preload('permissions')
