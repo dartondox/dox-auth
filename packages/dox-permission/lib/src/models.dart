@@ -8,7 +8,9 @@ import 'store.dart';
 
 part 'models.g.dart';
 
-/// A role, like `admin`. It has permissions, and users have roles.
+/// A role, like `admin`. It has permissions, and users have roles. Its
+/// methods run on the connection of the model: `Permissions.connection`,
+/// or the one of `withConnection`.
 /// ```
 /// Role admin = await Role.findOrCreate('admin');
 /// await admin.givePermissionTo('edit posts');
@@ -113,12 +115,13 @@ class Role extends RoleGenerator with _PermissionModel<Role> {
   Future<void> givePermissionTo(String name) async {
     List<int> ids = await Store.ids(PermissionTables.permissions, <String>[
       name,
-    ]);
+    ], connection);
     await Store.link(
       PermissionTables.rolePermissions,
       _owner,
       'permission_id',
       ids,
+      connection,
     );
     await forgetCachedUsers();
   }
@@ -130,12 +133,13 @@ class Role extends RoleGenerator with _PermissionModel<Role> {
   Future<void> revokePermissionTo(String name) async {
     List<int> ids = await Store.ids(PermissionTables.permissions, <String>[
       name,
-    ]);
+    ], connection);
     await Store.unlink(
       PermissionTables.rolePermissions,
       _owner,
       'permission_id',
       ids.single,
+      connection,
     );
     await forgetCachedUsers();
   }
@@ -152,6 +156,7 @@ class Role extends RoleGenerator with _PermissionModel<Role> {
       'permission_id',
       PermissionTables.permissions,
       names,
+      connection,
     );
     await forgetCachedUsers();
   }
@@ -168,7 +173,7 @@ class Role extends RoleGenerator with _PermissionModel<Role> {
   /// ```
   Future<List<String>> permissionNames() async {
     List<Map<String, dynamic>> rows =
-        await Store.table(PermissionTables.rolePermissions)
+        await Store.table(PermissionTables.rolePermissions, connection)
             .select('permissions.name')
             .join(
               PermissionTables.permissions,

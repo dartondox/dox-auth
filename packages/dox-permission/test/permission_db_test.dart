@@ -404,6 +404,35 @@ void tests(String connection) {
       expect(await (Role()..withConnection('sqlite_other')).count(), 1);
     });
 
+    test('a role on another connection writes there only', () async {
+      Schema other = Schema(SqlQueryBuilder().getDBDriver('sqlite_other'));
+      await PermissionTables.down(other);
+      await PermissionTables.up(other);
+      DBDriver db = SqlQueryBuilder().getDBDriver('sqlite_other');
+      await db.execute("INSERT INTO roles (id, name) VALUES (1, 'far')");
+      await db.execute("INSERT INTO permissions (id, name) VALUES (1, 'p1')");
+      await db.execute("INSERT INTO permissions (id, name) VALUES (2, 'p2')");
+      int before = await countRows(connection, 'role_permissions');
+
+      Role far = (await (Role()..withConnection('sqlite_other'))
+          .where('name', 'far')
+          .getFirst())!;
+      await far.givePermissionTo('p1');
+      expect(await far.hasPermissionTo('p1'), isTrue);
+      expect(await far.permissionNames(), <String>['p1']);
+      await far.syncPermissions(<String>['p2']);
+      expect(await far.permissionNames(), <String>['p2']);
+      await far.revokePermissionTo('p2');
+      expect(await far.permissionNames(), isEmpty);
+      // a name of the default database is not known there
+      await expectLater(
+        far.givePermissionTo('edit posts'),
+        throwsA(isA<PermissionNotFoundException>()),
+      );
+      expect(await countRows(connection, 'role_permissions'), before);
+      expect(await countRows('sqlite_other', 'role_permissions'), 0);
+    });
+
     test('preload permissions of roles', () async {
       List<Role> list = await roles()
           .preload('permissions')

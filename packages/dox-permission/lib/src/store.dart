@@ -16,8 +16,14 @@ class Store {
     return c == null ? q : q.withConnection(c);
   }
 
-  static Future<R> transaction<R>(Future<R> Function() body) {
-    return QueryBuilder.transaction(body, connection: Permissions.connection);
+  static Future<R> transaction<R>(
+    Future<R> Function() body, [
+    String? connection,
+  ]) {
+    return QueryBuilder.transaction(
+      body,
+      connection: connection ?? Permissions.connection,
+    );
   }
 
   static int toInt(Object? value) => int.parse('$value');
@@ -25,14 +31,21 @@ class Store {
   /// The ids of [names] in `roles` or `permissions` ([target]). It throws
   /// [RoleNotFoundException] or [PermissionNotFoundException] when a name
   /// is not there.
-  static Future<List<int>> ids(String target, List<String> names) async {
+  /// [connection] (here and in the other methods) is the connection of
+  /// a model loaded with `withConnection`; null is
+  /// `Permissions.connection`.
+  static Future<List<int>> ids(
+    String target,
+    List<String> names, [
+    String? connection,
+  ]) async {
     names.forEach(checkName);
     Set<String> wanted = names.toSet();
     if (wanted.isEmpty) return <int>[];
-    List<Map<String, dynamic>> rows = await table(target)
-        .select(<String>['id', 'name'])
-        .whereIn('name', wanted)
-        .get();
+    List<Map<String, dynamic>> rows = await table(
+      target,
+      connection,
+    ).select(<String>['id', 'name']).whereIn('name', wanted).get();
     Map<String, int> found = <String, int>{
       for (Map<String, dynamic> row in rows) '${row['name']}': toInt(row['id']),
     };
@@ -82,10 +95,11 @@ class Store {
     String pivot,
     Map<String, Object> owner,
     String column,
-    List<int> ids,
-  ) async {
+    List<int> ids, [
+    String? connection,
+  ]) async {
     if (ids.isEmpty) return;
-    await table(pivot).insertOrIgnore(<Map<String, dynamic>>[
+    await table(pivot, connection).insertOrIgnore(<Map<String, dynamic>>[
       for (int id in ids) <String, dynamic>{...owner, column: id},
     ]);
   }
@@ -94,9 +108,10 @@ class Store {
     String pivot,
     Map<String, Object> owner,
     String column,
-    int id,
-  ) async {
-    await _own(pivot, owner).where(column, id).delete();
+    int id, [
+    String? connection,
+  ]) async {
+    await _own(pivot, owner, connection).where(column, id).delete();
   }
 
   /// Sets the rows of [owner] in [pivot] to [names] exactly, in one
@@ -110,20 +125,22 @@ class Store {
     Map<String, Object> owner,
     String column,
     String target,
-    List<String> names,
-  ) {
+    List<String> names, [
+    String? connection,
+  ]) {
     return transaction(() async {
-      List<int> wanted = await ids(target, names);
-      await _own(pivot, owner).delete();
-      await link(pivot, owner, column, wanted);
-    });
+      List<int> wanted = await ids(target, names, connection);
+      await _own(pivot, owner, connection).delete();
+      await link(pivot, owner, column, wanted, connection);
+    }, connection);
   }
 
   static QueryBuilder<Map<String, dynamic>> _own(
     String pivot,
-    Map<String, Object> owner,
-  ) {
-    QueryBuilder<Map<String, dynamic>> q = table(pivot);
+    Map<String, Object> owner, [
+    String? connection,
+  ]) {
+    QueryBuilder<Map<String, dynamic>> q = table(pivot, connection);
     for (MapEntry<String, Object> e in owner.entries) {
       q = q.where(e.key, e.value);
     }
