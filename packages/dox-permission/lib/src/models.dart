@@ -26,6 +26,7 @@ part 'models.g.dart';
 class Role extends RoleGenerator with _PermissionModel<Role> {
   /// the unique name
   @Column()
+  @override
   String? name;
 
   /// The permissions of this role. Load them with `preload`:
@@ -195,6 +196,7 @@ class Role extends RoleGenerator with _PermissionModel<Role> {
 class Permission extends PermissionGenerator with _PermissionModel<Permission> {
   /// the unique name
   @Column()
+  @override
   String? name;
 
   /// The roles that have this permission. Load them with `preload`:
@@ -318,6 +320,60 @@ mixin _PermissionModel<T> on Model<T> {
 
   /// the users whose permissions depend on the rows [ids] of this table
   Future<Set<(String, Object)>> _usersFor(List<Object> ids);
+
+  /// the unique name (a column of the model)
+  String? get name;
+  set name(String? value);
+
+  /// Renames this role or permission. It throws [InvalidNameException]
+  /// for a bad name, and [NameTakenException] when another row has the
+  /// name; then nothing changes. The users that hold the old name leave
+  /// the auth user cache after the commit. A plain `save()` with a new
+  /// `name` does the same.
+  /// ```
+  /// await role.rename('editor');
+  /// ```
+  Future<void> rename(String name) async {
+    String? old = this.name;
+    this.name = name;
+    try {
+      await save();
+    } catch (_) {
+      this.name = old;
+      rethrow;
+    }
+  }
+
+  /// Saves the row. A new or changed name is checked first (see
+  /// [rename]), and a rename drops the users that hold the old name from
+  /// the auth user cache after the commit.
+  @override
+  Future<bool> save() async {
+    bool renamed = exists && isDirty('name');
+    if (!exists || renamed) Store.checkName(name ?? '');
+    if (!renamed) return super.save();
+    String wanted = name!;
+    Object id = tempIdValue as Object;
+    // ponytail: two renames to the same name at once: the unique key
+    // stops the second one with a database error, not this check
+    List<Map<String, dynamic>> rows = await Store.table(
+      tableName,
+      connection,
+    ).select(<String>['id', 'name']).where('name', wanted).get();
+    if (rows.any(
+      (Map<String, dynamic> row) =>
+          row['name'] == wanted && '${row['id']}' != '$id',
+    )) {
+      throw NameTakenException(
+        tableName == PermissionTables.roles ? 'role' : 'permission',
+        wanted,
+      );
+    }
+    Set<(String, Object)> users = await _usersFor(<Object>[id]);
+    bool saved = await super.save();
+    if (saved) await _forgetLater(connection, users);
+    return saved;
+  }
 
   /// Deletes the row (or, as a query, the rows that match). The users
   /// that lose a permission leave the auth user cache after the commit.

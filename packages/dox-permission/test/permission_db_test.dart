@@ -353,6 +353,82 @@ void tests(String connection) {
     expect(user.checks, 2);
   });
 
+  group('rename', () {
+    test('rename a role and a permission', () async {
+      Role editor = await Role.findByName('editor');
+      await TestUser(1).assignRole('editor');
+      await editor.rename('writer');
+      expect(editor.name, 'writer');
+      expect((await Role.findByName('writer')).id, editor.id);
+      await expectLater(
+        Role.findByName('editor'),
+        throwsA(isA<RoleNotFoundException>()),
+      );
+      expect(await TestUser(1).roleNames(), <String>['writer']);
+
+      Permission edit = await Permission.findByName('edit posts');
+      await edit.rename('change posts');
+      expect(await TestUser(1).hasPermissionTo('change posts'), isTrue);
+      expect(await TestUser(1).hasPermissionTo('edit posts'), isFalse);
+
+      // the same name again changes nothing
+      await edit.rename('change posts');
+      expect(await Permission().where('name', 'change posts').count(), 1);
+    });
+
+    test('a bad or taken name throws and changes nothing', () async {
+      Role editor = await Role.findByName('editor');
+      for (String bad in <String>['', ' editor2', 'x' * 256]) {
+        await expectLater(
+          editor.rename(bad),
+          throwsA(isA<InvalidNameException>()),
+          reason: bad,
+        );
+        expect(editor.name, 'editor');
+      }
+      // still an ArgumentError, for code that catches that
+      await expectLater(editor.rename(''), throwsArgumentError);
+      await expectLater(
+        editor.rename('admin'),
+        throwsA(
+          isA<NameTakenException>()
+              .having((NameTakenException e) => e.kind, 'kind', 'role')
+              .having((NameTakenException e) => e.name, 'name', 'admin'),
+        ),
+      );
+      expect(editor.name, 'editor');
+      Permission edit = await Permission.findByName('edit posts');
+      await expectLater(
+        edit.rename('publish'),
+        throwsA(
+          isA<NameTakenException>().having(
+            (NameTakenException e) => e.kind,
+            'kind',
+            'permission',
+          ),
+        ),
+      );
+      expect((await Role.findByName('editor')).name, 'editor');
+      expect(await Permission().where('name', 'publish').count(), 1);
+    });
+
+    test('a plain save with a new name is checked too', () async {
+      Role editor = await Role.findByName('editor');
+      editor.name = 'admin';
+      await expectLater(editor.save(), throwsA(isA<NameTakenException>()));
+      editor.name = ' admin';
+      await expectLater(editor.save(), throwsA(isA<InvalidNameException>()));
+      editor.name = 'boss';
+      expect(await editor.save(), isTrue);
+      expect((await Role.findByName('boss')).id, editor.id);
+      // a new row too
+      await expectLater(
+        (Role()..name = '').save(),
+        throwsA(isA<InvalidNameException>()),
+      );
+    });
+  });
+
   group('generated models', () {
     Role roles() => Role()..withConnection(connection);
     Permission perms() => Permission()..withConnection(connection);
@@ -668,6 +744,30 @@ void tests(String connection) {
       expect(handler.errors, hasLength(1));
       expect(seen, isNotEmpty);
       expect(seen.toSet(), <String>{'sqlite_other'});
+    });
+
+    test('rename: user reads only with a cache guard', () async {
+      await TestUser(1).assignRole('editor');
+      Role editor = await Role.findByName('editor');
+      Permission edit = await Permission.findByName('edit posts');
+      int step = 0;
+      Future<int> renames() => queriesOf(() async {
+        step++;
+        await editor.rename('editor$step');
+        await edit.rename('edit$step');
+      });
+
+      int plain = await renames();
+      useGuard(JwtAuthDriver(secret: SecretKey('k' * 32)));
+      expect(await renames(), plain);
+      useGuard(
+        JwtAuthDriver(
+          secret: SecretKey('k' * 32),
+          userCacheTtl: const Duration(minutes: 1),
+        ),
+      );
+      // role: 1 query for its users, permission: 2
+      expect(await renames(), plain + 3);
     });
 
     test('a store error is reported, the role write stays', () async {

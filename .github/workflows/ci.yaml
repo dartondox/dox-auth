@@ -8,7 +8,30 @@ on:
   workflow_call:
 
 jobs:
-  test:
+  # Picks the steps to run (ci/changes.sh). Docs-only changes (*.md,
+  # LICENSE, skills/, example/) run no job but `test`. A change in
+  # packages/dox-auth runs the tests of dox_auth and dox_permission. A
+  # change only in packages/dox-permission runs the dox_permission tests
+  # and the generated models check. A change in .github/, ci/, bin/ or the
+  # root pubspec.yaml, a push to main and a tag run everything. Format,
+  # analyze and the publish checks run on every change that is not
+  # docs-only. A PR is compared with main.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      auth: ${{ steps.diff.outputs.auth }}
+      permission: ${{ steps.diff.outputs.permission }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        run: ci/changes.sh
+
+  check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # The access token and dox_permission tests run on SQLite, Postgres
     # and MySQL.
@@ -61,6 +84,7 @@ jobs:
       # The models of dox_permission are made by dox_builder and committed.
       # Make them again: a change means the committed file is stale.
       - name: Generated models are up to date
+        if: needs.changes.outputs.permission == 'true'
         working-directory: packages/dox-permission
         run: |
           dart run build_runner build
@@ -77,12 +101,26 @@ jobs:
       - name: Check that all package versions match the root version
         run: ci/check-versions.sh
       - name: Test dox_auth
+        if: needs.changes.outputs.auth == 'true'
         working-directory: packages/dox-auth
         run: dart test
       - name: Test dox_permission
+        if: needs.changes.outputs.permission == 'true'
         working-directory: packages/dox-permission
         run: dart test
       # Takes the CI-only hooks block out again. It must not be published.
       - run: git checkout pubspec.yaml
       - name: Dry run publish
         run: ci/publish-dry-run.sh
+
+  # The one check to require in branch protection. A skipped `check` (a
+  # docs-only change) passes, so the required `test` check is not stuck.
+  # A failed or cancelled job fails it.
+  test:
+    if: always()
+    needs: [changes, check]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo all green

@@ -80,6 +80,11 @@ class RoleRouter extends Router {
         HasRole('admin'),
         (DoxRequest r) => 'ok',
       ]);
+      Route.get('$guard/archived', <dynamic>[
+        AuthMiddleware(guard: guard),
+        const Can('archived'),
+        (DoxRequest r) => 'ok',
+      ]);
       Route.get('$guard/archive', <dynamic>[
         AuthMiddleware(guard: guard),
         const Can('archive'),
@@ -346,6 +351,28 @@ void main() {
       expect(await status(), 200);
       await Role().where('name', 'keeper').delete();
       expect(await status(), 403);
+    });
+
+    test('a renamed permission: old name denied, new allowed', () async {
+      Permission archive = await Permission.findOrCreate('archive');
+      Role clerk = await Role.findOrCreate('clerk');
+      await clerk.givePermissionTo('archive');
+      await JwtUser(12).assignRole('clerk');
+      await JwtUser(13).givePermissionTo('archive');
+      for (int id in <int>[12, 13]) {
+        DoxTestClient user = client.withToken(tokenOf('jwt', id));
+        expect((await user.get('/jwt/archive')).status, 200);
+        expect((await user.get('/jwt/archived')).status, 403);
+      }
+      await archive.rename('archived');
+      for (int id in <int>[12, 13]) {
+        DoxTestClient user = client.withToken(tokenOf('jwt', id));
+        expect((await user.get('/jwt/archive')).status, 403, reason: '$id');
+        expect((await user.get('/jwt/archived')).status, 200, reason: '$id');
+      }
+      // a renamed role is seen too
+      await clerk.rename('archivist2');
+      await archive.rename('archive');
     });
 
     test('another isolate with revocation off: the ttl is the bound', () async {
