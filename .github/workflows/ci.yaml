@@ -98,8 +98,6 @@ jobs:
       - run: dart analyze --fatal-infos packages
       - name: Publish order
         run: ci/publish-order.sh
-      - name: Check that all package versions match the root version
-        run: ci/check-versions.sh
       - name: Test dox_auth
         if: needs.changes.outputs.auth == 'true'
         working-directory: packages/dox-auth

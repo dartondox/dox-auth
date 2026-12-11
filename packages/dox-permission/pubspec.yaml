@@ -1,6 +1,6 @@
 name: dox_permission
 description: Roles and permissions in the database for dox_auth. Users get roles and permissions, and the Gate, Can and req.can() check them.
-version: 3.2.3
+version: 0.0.1
 repository: https://github.com/dartondox/dox-auth
 homepage: https://dartondox.dev
 

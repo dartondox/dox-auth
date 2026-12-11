@@ -1,20 +1,18 @@
 #!/usr/bin/env bash
-# Checks each package to release (PACKAGES, from ci/publish-order.sh)
-# against pub.dev only. In the pub workspace, sibling packages come from
-# local folders, so a missing release would not show. So each package is
-# copied to a temp folder outside the workspace. There, `resolution:
-# workspace` is removed and every dependency comes from pub.dev. Then it
-# runs `dart pub get` (with retries, see ci/pub-get-retry.sh) and
+# Checks the package to release (PACKAGES, from ci/tag-package.sh) against
+# pub.dev only. In the pub workspace, sibling packages come from local
+# folders, so a missing release would not show. So the package is copied
+# to a temp folder outside the workspace. There, `resolution: workspace`
+# is removed and every dependency comes from pub.dev. Then it runs
+# `dart pub get` (with retries, see ci/pub-get-retry.sh) and
 # `dart analyze --no-fatal-warnings`.
-# One tag releases all packages in this repo, so a package that needs a
-# sibling of this repo gets a path override to the copy of that sibling.
-# Those siblings are not on pub.dev yet when the check runs. Every other
-# dependency comes from pub.dev.
+# A tag releases one package, so a sibling of this repo comes from pub.dev
+# too. With more than one package in PACKAGES, they use each other by path.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 tmp=${RUNNER_TEMP:-$(mktemp -d)}
-entries=${PACKAGES:?PACKAGES is empty, run ci/publish-order.sh first}
+entries=${PACKAGES:?PACKAGES is empty, run ci/tag-package.sh first}
 
 for entry in $entries; do
   dir=${entry%%:*}
