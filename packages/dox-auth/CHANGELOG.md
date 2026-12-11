@@ -1,3 +1,7 @@
+## Unreleased
+
+- New: `Gate.removeAfter(hook)` removes a hook of `Gate.after`.
+
 ## 3.2.3
 
 - New: `Gate.fallback<U>((U user, String ability) => ...)`. It is asked only when every `Gate.before` hook gave null, no gate of `Gate.define` has the ability and no policy (of any model) has it. True allows, else the check is denied as before. It is not asked for a guest or a user of another type. `after` hooks see the answer, and `Gate.flush()` removes it. Nothing changes when no fallback is added. dox_permission uses it, so a permission never skips a gate, a policy or a `before` deny.

@@ -58,6 +58,17 @@ void main() {
 
   setUp(Gate.flush);
 
+  test('removeAfter removes one after hook', () async {
+    List<String> seen = <String>[];
+    void hook(User user, String ability, GateResponse res) => seen.add(ability);
+    Gate.after<User>(hook);
+    await Gate.allows(ada, 'one');
+    expect(Gate.removeAfter<User>(hook), isTrue);
+    expect(Gate.removeAfter<User>(hook), isFalse);
+    await Gate.allows(ada, 'two');
+    expect(seen, <String>['one']);
+  });
+
   test('the auth flags are off before Auth.initialize', () {
     expect(AuthEngine().flags.forbidGuest, isFalse);
     expect(AuthEngine().flags.jsonNoRedirect, isFalse);
