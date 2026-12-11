@@ -58,6 +58,22 @@ void main() {
 
   setUp(Gate.flush);
 
+  test('an after hook that removes itself during a check', () async {
+    List<String> seen = <String>[];
+    void once(User user, String ability, GateResponse res) {
+      seen.add(ability);
+      Gate.removeAfter<User>(once);
+    }
+
+    void other(User user, String ability, GateResponse res) =>
+        seen.add('other $ability');
+    Gate.after<User>(once);
+    Gate.after<User>(other);
+    expect(await Gate.allows(ada, 'one'), isFalse);
+    expect(await Gate.allows(ada, 'two'), isFalse);
+    expect(seen, <String>['one', 'other one', 'other two']);
+  });
+
   test('removeAfter removes one after hook', () async {
     List<String> seen = <String>[];
     void hook(User user, String ability, GateResponse res) => seen.add(ability);

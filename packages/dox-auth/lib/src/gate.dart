@@ -186,7 +186,10 @@ class Gate {
     Object? subject,
   ]) async {
     GateResponse response = await _decide(user, ability, subject);
-    for (_After<dynamic> hook in _afters) {
+    if (_afters.isEmpty) return response;
+    // a copy: a hook may remove itself (or another) while it runs. Made
+    // only when there are hooks.
+    for (_After<dynamic> hook in List<_After<dynamic>>.of(_afters)) {
       await hook.run(user, ability, response);
     }
     return response;
