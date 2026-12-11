@@ -1,14 +1,12 @@
 name: dox_auth_workspace
 publish_to: 'none'
-# All packages in packages/ share this version. Change it here, then run
-# bin/update_versions.sh.
-version: 3.2.3
 
 environment:
   sdk: ^3.13.0
 
 # Dart pub workspace: one `dart pub get` at the root links all packages
-# and writes one pubspec.lock.
+# and writes one pubspec.lock. Each package has its own version and its
+# own release tag (<package>-v<version>).
 workspace:
   - packages/dox-auth
   - packages/dox-permission

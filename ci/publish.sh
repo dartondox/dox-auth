@@ -12,13 +12,13 @@
 # If pub.dev still refuses an upload, it is tried again every 15 seconds,
 # at most 40 times (10 minutes).
 #
-# Env: PACKAGES (from ci/publish-order.sh), GITHUB_REF_NAME (the tag, like
-# v<version>), ACTIONS_ID_TOKEN_REQUEST_TOKEN and
+# Env: PACKAGES and VERSION (from ci/tag-package.sh),
+# ACTIONS_ID_TOKEN_REQUEST_TOKEN and
 # ACTIONS_ID_TOKEN_REQUEST_URL (set by GitHub Actions with id-token: write).
 # Needs dart, curl and jq.
 set -euo pipefail
 
-VERSION=${GITHUB_REF_NAME#v}
+VERSION=${VERSION:?VERSION is empty, run ci/tag-package.sh first}
 TRIES=40
 WAIT=15
 

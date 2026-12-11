@@ -1,16 +1,19 @@
 name: Release
 
-# Push a tag like v<version> to publish the packages to pub.dev, in dependency
-# order. A package that is already on pub.dev
-# with this version is skipped, so a failed release can be run again. The
-# tag must match the root pubspec version and be on main.
+# Each package has its own version and its own tags: <package>-v<version>,
+# eg. dox_auth-v3.2.4 or dox_permission-v0.0.1. A tag publishes only that
+# package to pub.dev. A package that is already on pub.dev with this
+# version is skipped, so a failed release can be run again. The tag must
+# match the version in packages/<folder>/pubspec.yaml and be on main.
+# When two packages get a release, push the tag of the package that the
+# other one needs first (dox_auth before dox_permission).
 # Wait for CI to be green on main before you push the tag. Then the tag
 # skips the tests: they already passed on this commit (ci-passed). If CI
 # did not pass on main, the tag runs the tests again, on pub.dev only.
 # CI runs every test on main and on a tag. Only a PR skips the tests of
 # code it did not change (ci/changes.sh), so a release never skips one.
 # pub-check always runs: main CI used the sibling clones, so it resolves
-# and analyzes each package in a copy outside the workspace, with every
+# and analyzes the package in a copy outside the workspace, with every
 # dependency from pub.dev (ci/pub-check.sh).
 # The pub get retry covers only "version not found". If pub.dev is stale
 # and a loose constraint picks an older version, dart analyze fails. Then
@@ -18,7 +21,9 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    tags:
+      - 'dox_auth-v*'
+      - 'dox_permission-v*'
 
 permissions:
   contents: read
@@ -53,8 +58,8 @@ jobs:
     if: ${{ !cancelled() && needs.ci-passed.outputs.passed != 'true' }}
     uses: ./.github/workflows/ci.yaml
 
-  # Short check against pub.dev, on every tag. Packages of this repo that
-  # ship in the same tag use each other by path, all else is from pub.dev.
+  # Short check against pub.dev, on every tag. Every dependency, also a
+  # sibling of this repo, comes from pub.dev.
   # Read access only: it runs no upload, so no pub.dev token.
   pub-check:
     runs-on: ubuntu-latest
@@ -65,8 +70,8 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
-      - name: Package order
-        run: ci/publish-order.sh
+      - name: Package of the tag
+        run: ci/tag-package.sh
       - name: Resolve and analyze against pub.dev
         run: ci/pub-check.sh
 
@@ -91,21 +96,19 @@ jobs:
       - name: Check the tag is on main
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tag is not on main"; exit 1; }
-      # Folder:package, in publish order. Sets PACKAGES for the next steps.
-      - name: Publish order
-        run: ci/publish-order.sh
-      - name: Check that tag and all package versions match the root version
-        run: ci/check-versions.sh
+      # Sets PACKAGES (folder:package of the tag) and VERSION for the next
+      # steps. Fails when the tag and the pubspec version differ.
+      - name: Package of the tag
+        run: ci/tag-package.sh
       # Sets up the OIDC token for pub.dev. No secret needed.
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
-      # Check every package before anything is uploaded. The workspace links
-      # the local packages, so this needs no wait for pub.dev. The uploads
-      # then skip this check (--skip-validation), see ci/publish.sh.
+      # Check the package before it is uploaded. The upload then skips
+      # this check (--skip-validation), see ci/publish.sh.
       - name: Resolve the workspace
         run: ci/pub-get-retry.sh
-      - name: Check every package (dry run)
+      - name: Check the package (dry run)
         run: ci/publish-dry-run.sh
-      - name: Publish packages in order
+      - name: Publish the package
         run: ci/publish.sh
