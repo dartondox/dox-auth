@@ -1,6 +1,6 @@
 name: dox_auth
 description: Authentication package for dox framework with session, JWT and access token drivers.
-version: 3.2.3
+version: 3.2.4
 repository: https://github.com/dartondox/dox-auth
 homepage: https://dartondox.dev
 
