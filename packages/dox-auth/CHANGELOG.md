@@ -1,4 +1,4 @@
-## Unreleased
+## 3.2.4
 
 - New: `Gate.removeAfter(hook)` removes a hook of `Gate.after`. A hook may remove itself (or another hook) while a check runs.
 
