@@ -162,6 +162,13 @@ class Gate {
     _afters.add(_After<U>(hook));
   }
 
+  /// Remove [hook] of [after]. False when it was not there.
+  static bool removeAfter<U>(GateAfter<U> hook) {
+    int before = _afters.length;
+    _afters.removeWhere((_After<dynamic> a) => a.holds(hook));
+    return _afters.length < before;
+  }
+
   /// Remove all gates, policies and hooks. For tests.
   static void flush() {
     _gates.clear();
@@ -179,7 +186,10 @@ class Gate {
     Object? subject,
   ]) async {
     GateResponse response = await _decide(user, ability, subject);
-    for (_After<dynamic> hook in _afters) {
+    if (_afters.isEmpty) return response;
+    // a copy: a hook may remove itself (or another) while it runs. Made
+    // only when there are hooks.
+    for (_After<dynamic> hook in List<_After<dynamic>>.of(_afters)) {
       await hook.run(user, ability, response);
     }
     return response;
@@ -318,6 +328,8 @@ class _After<U> {
   final GateAfter<U> hook;
 
   _After(this.hook);
+
+  bool holds(Object other) => hook == other;
 
   FutureOr<void> run(Object? user, String ability, GateResponse response) {
     if (user is! U) return null;
