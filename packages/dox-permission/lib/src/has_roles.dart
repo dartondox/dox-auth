@@ -232,8 +232,8 @@ mixin HasRoles<T> on Model<T> {
     // MySQL finds 'abc' for 'abc ' even with the exact collation, so a
     // write for one would change the rows of the other
     if (id != id.trim()) return 'has a space at the start or end';
-    // MySQL INSERT IGNORE would cut it, so the rows would belong to its
-    // first 255 characters
+    // longer than the column: MySQL in a mode that is not strict would
+    // cut it, so the rows would belong to its first 255 characters
     if (id.length > 255) return 'is longer than 255 characters';
     return null;
   }

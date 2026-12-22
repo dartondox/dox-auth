@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Fix: on MySQL, a role or permission write for a user, role or permission that is not there now throws, when a foreign key protects the row. Before, the write did nothing and reported success. A second write of the same role or permission still does nothing.
+- Fix: on MySQL, a role or permission write for a user, role or permission that is not there now throws, when a foreign key protects the row. Before, the write did nothing and reported success. A second write of the same role or permission still does nothing. A value that the column can not hold (for example a text user id for an int `user_id` column) now also throws on MySQL in strict mode. Before, MySQL stored 0 for it.
 
 ## 0.0.1
 
