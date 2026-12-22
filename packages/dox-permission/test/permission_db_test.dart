@@ -239,6 +239,25 @@ void tests(String connection) {
     expect(await admin.permissionNames(), <String>['delete posts']);
   });
 
+  test('a link to a deleted role throws, a second link is a no-op', () async {
+    Role stale = await Role.findOrCreate('gone');
+    Role editor = await Role.findOrCreate('editor');
+    await editor.givePermissionTo('publish');
+    await editor.givePermissionTo('publish');
+    expect((await editor.permissionNames())..sort(), <String>[
+      'delete posts',
+      'edit posts',
+      'publish',
+    ]);
+
+    await stale.delete();
+    await expectLater(stale.givePermissionTo('publish'), throwsA(anything));
+    await expectLater(
+      stale.syncPermissions(<String>['publish']),
+      throwsA(anything),
+    );
+  });
+
   test('findOrCreate twice gives the same row', () async {
     Role a = await Role.findOrCreate('writer');
     Role b = await Role.findOrCreate('writer');
@@ -826,6 +845,34 @@ void tests(String connection) {
       await PermissionTables.down(schema());
       await schema().dropIfExists(usersTable);
       await remakeTables(connection);
+    });
+
+    test('a user that is not there throws, twice is a no-op', () async {
+      await expectLater(TestUser(404).assignRole('admin'), throwsA(anything));
+      await expectLater(
+        TestUser(404).givePermissionTo('publish'),
+        throwsA(anything),
+      );
+      await expectLater(
+        TestUser(404).syncRoles(<String>['admin']),
+        throwsA(anything),
+      );
+      await expectLater(
+        TestUser(404).syncPermissions(<String>['publish']),
+        throwsA(anything),
+      );
+      expect(await TestUser(404).roleNames(), isEmpty);
+      expect(await TestUser(404).permissionNames(), isEmpty);
+
+      await QueryBuilder.table(usersTable)
+          .withConnection(connection)
+          .insert(<String, dynamic>{'id': 2});
+      await TestUser(2).assignRole('admin');
+      await TestUser(2).assignRole('admin');
+      await TestUser(2).givePermissionTo('publish');
+      await TestUser(2).givePermissionTo('publish');
+      expect(await TestUser(2).roleNames(), <String>['admin']);
+      expect(await TestUser(2).permissionNames(), <String>['publish']);
     });
 
     test('a deleted user loses its rows', () async {

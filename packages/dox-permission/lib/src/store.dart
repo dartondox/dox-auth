@@ -95,9 +95,15 @@ class Store {
     String? connection,
   ]) async {
     if (ids.isEmpty) return;
-    await table(pivot, connection).insertOrIgnore(<Map<String, dynamic>>[
-      for (int id in ids) <String, dynamic>{...owner, column: id},
-    ]);
+    // not insertOrIgnore: MySQL INSERT IGNORE also skips a row that
+    // breaks a foreign key. This skips only a duplicate.
+    await table(pivot, connection).upsert(
+      <Map<String, dynamic>>[
+        for (int id in ids) <String, dynamic>{...owner, column: id},
+      ],
+      <String>[...owner.keys, column],
+      <String>[],
+    );
   }
 
   static Future<void> unlink(
