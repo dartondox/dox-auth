@@ -95,9 +95,19 @@ class Store {
     String? connection,
   ]) async {
     if (ids.isEmpty) return;
-    await table(pivot, connection).insertOrIgnore(<Map<String, dynamic>>[
+    QueryBuilder<Map<String, dynamic>> query = table(pivot, connection);
+    List<Map<String, dynamic>> rows = <Map<String, dynamic>>[
       for (int id in ids) <String, dynamic>{...owner, column: id},
-    ]);
+    ];
+    // MySQL INSERT IGNORE also skips a row that breaks a foreign key, and
+    // stores a bad value as 0. The upsert skips only a duplicate. The
+    // others keep insertOrIgnore, which needs no unique index of exactly
+    // these columns.
+    if (query.dbDriver.getName() == Driver.mysql) {
+      await query.upsert(rows, <String>[...owner.keys, column], <String>[]);
+      return;
+    }
+    await query.insertOrIgnore(rows);
   }
 
   static Future<void> unlink(
