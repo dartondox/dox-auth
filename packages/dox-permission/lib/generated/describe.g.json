@@ -1,0 +1,105 @@
+{
+  "describe": 1,
+  "models": [
+    {
+      "name": "Role",
+      "table": "roles",
+      "primary_key": "id",
+      "timestamps": true,
+      "soft_deletes": false,
+      "file": "lib/src/models.dart",
+      "fields": [
+        {
+          "name": "id",
+          "column": "id",
+          "type": "int",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "column": "name",
+          "type": "String",
+          "nullable": true
+        },
+        {
+          "name": "createdAt",
+          "column": "created_at",
+          "type": "DateTime",
+          "nullable": true
+        },
+        {
+          "name": "updatedAt",
+          "column": "updated_at",
+          "type": "DateTime",
+          "nullable": true
+        }
+      ],
+      "relations": [
+        {
+          "name": "permissions",
+          "type": "ManyToMany",
+          "model": "Permission",
+          "pivot_table": "role_permissions",
+          "pivot_foreign_key": "role_id",
+          "pivot_related_foreign_key": "permission_id",
+          "local_key": "id",
+          "related_key": "id"
+        }
+      ],
+      "computed": [],
+      "scopes": [],
+      "hidden": [],
+      "visible": []
+    },
+    {
+      "name": "Permission",
+      "table": "permissions",
+      "primary_key": "id",
+      "timestamps": true,
+      "soft_deletes": false,
+      "file": "lib/src/models.dart",
+      "fields": [
+        {
+          "name": "id",
+          "column": "id",
+          "type": "int",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "column": "name",
+          "type": "String",
+          "nullable": true
+        },
+        {
+          "name": "createdAt",
+          "column": "created_at",
+          "type": "DateTime",
+          "nullable": true
+        },
+        {
+          "name": "updatedAt",
+          "column": "updated_at",
+          "type": "DateTime",
+          "nullable": true
+        }
+      ],
+      "relations": [
+        {
+          "name": "roles",
+          "type": "ManyToMany",
+          "model": "Role",
+          "pivot_table": "role_permissions",
+          "pivot_foreign_key": "permission_id",
+          "pivot_related_foreign_key": "role_id",
+          "local_key": "id",
+          "related_key": "id"
+        }
+      ],
+      "computed": [],
+      "scopes": [],
+      "hidden": [],
+      "visible": []
+    }
+  ]
+}
