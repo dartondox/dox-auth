@@ -200,7 +200,8 @@ class AccessTokenAuthDriver extends AuthDriver {
         );
       } catch (error) {
         if (attempt >= attempts ||
-            !DatabaseTransaction.isConcurrencyError(error)) {
+            error is! MysqlException ||
+            error.code != 1213) {
           rethrow;
         }
       }
