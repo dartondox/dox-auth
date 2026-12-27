@@ -1,8 +1,11 @@
 // ignore_for_file: depend_on_referenced_packages
+import 'dart:async';
+
 import 'package:dox_auth/dox_auth.dart';
 import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_permission/dox_permission.dart';
+import 'package:dox_permission/src/store.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -120,6 +123,111 @@ void tests(String connection) {
     expect(await user.hasDirectPermission('edit posts'), isTrue);
     await user.syncPermissions(<String>['publish']);
     expect(await user.permissionNames(), <String>['publish']);
+  });
+
+  test('two syncs of the same user at the same time', () async {
+    await TestUser(1).syncRoles(<String>['editor']);
+    await TestUser(1).syncPermissions(<String>['edit posts']);
+    await Future.wait(<Future<void>>[
+      TestUser(1).syncRoles(<String>['admin']),
+      TestUser(1).syncRoles(<String>['admin']),
+    ]);
+    await Future.wait(<Future<void>>[
+      TestUser(1).syncPermissions(<String>['publish']),
+      TestUser(1).syncPermissions(<String>['publish']),
+    ]);
+    expect(await TestUser(1).roleNames(), <String>['admin']);
+    expect(await TestUser(1).permissionNames(), <String>['publish']);
+  });
+
+  test('syncs of different new users at the same time', () async {
+    for (int round = 0; round < 10; round++) {
+      await emptyUsers(connection);
+      await Future.wait(<Future<void>>[
+        for (int id = 1; id <= 8; id++)
+          TestUser(id).syncRoles(<String>['admin']),
+      ]);
+      for (int id = 1; id <= 8; id++) {
+        expect(await TestUser(id).roleNames(), <String>['admin']);
+      }
+    }
+  });
+
+  test('two syncs of one user to a lower role id', () async {
+    for (int round = 0; round < 10; round++) {
+      // `editor` is made before `admin`
+      await TestUser(1).syncRoles(<String>['admin']);
+      await Future.wait(<Future<void>>[
+        TestUser(1).syncRoles(<String>['editor']),
+        TestUser(1).syncRoles(<String>['editor']),
+      ]);
+      expect(await TestUser(1).roleNames(), <String>['editor']);
+    }
+  });
+
+  test('two syncs of one user with other lists: one list wins', () async {
+    await Role.findOrCreate('writer');
+    for (List<String> start in <List<String>>[
+      <String>[],
+      <String>['editor'],
+      <String>['writer'],
+    ]) {
+      for (int round = 0; round < 10; round++) {
+        await TestUser(1).syncRoles(start);
+        await Future.wait(<Future<void>>[
+          TestUser(1).syncRoles(<String>['editor']),
+          TestUser(1).syncRoles(<String>['admin']),
+        ]);
+        expect(
+          await TestUser(1).roleNames(),
+          anyOf(<Matcher>[
+            equals(<String>['editor']),
+            equals(<String>['admin']),
+          ]),
+        );
+      }
+    }
+  });
+
+  test('a role that is deleted during a sync is not found', () async {
+    await TestUser(1).syncRoles(<String>['editor']);
+    Completer<void> deleted = Completer<void>();
+    Future<void> remove = QueryBuilder.transaction(() async {
+      // holds the lock of the user, so the sync below has to wait
+      await TestUser(1).syncRoles(<String>['editor']);
+      await Store.table(PermissionTables.roles).where('name', 'admin').delete();
+      deleted.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }, connection: connection);
+    await deleted.future;
+    await expectLater(
+      TestUser(1).syncRoles(<String>['admin']),
+      throwsA(isA<RoleNotFoundException>()),
+    );
+    await remove;
+    expect(await TestUser(1).roleNames(), <String>['editor']);
+  });
+
+  test('a sync in a transaction of the caller', () async {
+    await TestUser(1).syncRoles(<String>['editor']);
+    await QueryBuilder.transaction(() async {
+      await expectLater(
+        TestUser(1).syncRoles(<String>['admin', 'nope']),
+        throwsA(isA<RoleNotFoundException>()),
+      );
+      await TestUser(2).syncRoles(<String>['admin']);
+    }, connection: connection);
+    expect(await TestUser(1).roleNames(), <String>['editor']);
+    expect(await TestUser(2).roleNames(), <String>['admin']);
+
+    await expectLater(
+      QueryBuilder.transaction(() async {
+        await TestUser(1).syncRoles(<String>['admin']);
+        throw StateError('roll back');
+      }, connection: connection),
+      throwsStateError,
+    );
+    expect(await TestUser(1).roleNames(), <String>['editor']);
   });
 
   test('an unknown name throws and changes nothing', () async {
@@ -990,6 +1098,18 @@ void tests(String connection) {
     setUpAll(() => remakeTables(connection, uuidIds: true));
     tearDownAll(() => remakeTables(connection));
 
+    test('syncs of a uuid in two letter cases: one list wins', () async {
+      String id = '0b6f8f4e-5d0f-4f7e-9a51-3b1c2d4e5f60';
+      for (int round = 0; round < 10; round++) {
+        await emptyUsers(connection);
+        await Future.wait(<Future<void>>[
+          TestUser(id).syncRoles(<String>['editor']),
+          TestUser(id.toUpperCase()).syncRoles(<String>['admin']),
+        ]);
+        expect(await TestUser(id).roleNames(), hasLength(1));
+      }
+    }, skip: connection == 'postgres' ? null : 'only Postgres has a uuid type');
+
     test('a uuid user', () async {
       String id = '0b6f8f4e-5d0f-4f7e-9a51-3b1c2d4e5f60';
       await TestUser(id).assignRole('editor');
@@ -1001,6 +1121,10 @@ void tests(String connection) {
     });
   });
 }
+
+/// no user has a role
+Future<void> emptyUsers(String connection) =>
+    SqlQueryBuilder().getDBDriver(connection).execute('DELETE FROM user_roles');
 
 /// the rows of [table], by plain SQL
 Future<int> countRows(String connection, String table) async {

@@ -1,6 +1,7 @@
 // ignore_for_file: depend_on_referenced_packages
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:dox_auth/dox_auth.dart';
@@ -325,7 +326,17 @@ class AccessTokenAuthDriver extends AuthDriver {
     (AccessToken, DateTime?) result = await QueryBuilder.transaction(
       connection: connection,
       () async {
-        Map<String, dynamic>? row = await _own(token).getFirst();
+        await _lockRotates(token.tokenableId, guard);
+
+        /// The first read locks the row until the end of this
+        /// transaction, so a second rotate waits here and then reads
+        /// the row as the winner left it. A read with no lock is wrong
+        /// here: MariaDB (innodb_snapshot_isolation) refuses to update
+        /// a row that changed after it (error 1020). SQLite has no row
+        /// locks: it runs one write transaction at a time.
+        Map<String, dynamic>? row = await _own(token)
+            .lockForUpdate()
+            .getFirst();
         if (row == null) throw _revoked();
         if (!row.containsKey('rotated_at')) {
           throw StateError(
@@ -337,10 +348,7 @@ class AccessTokenAuthDriver extends AuthDriver {
         }
 
         /// The winner: only one update can set rotated_at from null.
-        /// Postgres and MySQL lock the row until the end of this
-        /// transaction, so a second update waits, then sees rotated_at
-        /// is set and changes 0 rows. SQLite runs one write
-        /// transaction at a time.
+        /// The second one changes 0 rows.
         int won = await _own(token)
             .whereNull('rotated_at')
             .update(<String, dynamic>{'rotated_at': now, 'updated_at': now});
@@ -350,10 +358,7 @@ class AccessTokenAuthDriver extends AuthDriver {
           );
         }
 
-        /// read again after the lock, so name and abilities are new
-        Map<String, dynamic>? locked = await _own(token).getFirst();
-        if (locked == null) throw _revoked();
-        AccessToken old = _token(locked);
+        AccessToken old = _token(row);
         if (old.tokenableId != token.tokenableId) throw _revoked();
         DateTime? oldEnd = old.expiresAt;
         if (oldEnd != null && !now.isBefore(oldEnd)) {
@@ -426,12 +431,10 @@ class AccessTokenAuthDriver extends AuthDriver {
   /// All tokens of [user] for [guard], newest first. Expired ones too.
   Future<List<AccessToken>> all(Model<dynamic> user, String guard) async {
     Object id = _idOf(user, guard);
-    List<Map<String, dynamic>> rows = await _query
-        .where('tokenable_type', _tokenableType(guard))
-        .where('tokenable_id', id)
-        .where('type', _typeOf(guard))
-        .orderBy('id', 'desc')
-        .get();
+    List<Map<String, dynamic>> rows = await _ofUser(
+      id,
+      guard,
+    ).orderBy('id', 'desc').get();
 
     /// exact match: MySQL compares text with no case by default
     return <AccessToken>[
@@ -448,29 +451,90 @@ class AccessTokenAuthDriver extends AuthDriver {
   }
 
   /// Delete all tokens of [user]. Gives how many were deleted.
-  Future<int> revokeAll(Model<dynamic> user, String guard) async {
+  ///
+  /// The new token of a [rotate] that runs at the same time is deleted
+  /// too. A login that ends while this runs can lose its token.
+  ///
+  /// Throws a `StateError`, and deletes nothing, when the database keeps
+  /// a token (eg. by a trigger or a row-level security policy).
+  Future<int> revokeAll(Model<dynamic> user, String guard) {
     Object id = _idOf(user, guard);
-    if (!_textIds) {
-      /// an int compare in SQL is exact
-      return _query
-          .where('tokenable_type', _tokenableType(guard))
-          .where('tokenable_id', id)
-          .where('type', _typeOf(guard))
-          .delete();
-    }
+    return QueryBuilder.transaction(
+      connection: connection,
+      attempts: 3,
+      () async {
+        await _lockRotates(id, guard, wait: true);
 
-    /// text: MySQL may match another case, so check the ids in Dart and
-    /// delete in chunks (a query has at most 65,535 parameters)
-    List<int> ids = <int>[for (AccessToken t in await all(user, guard)) t.id];
-    int deleted = 0;
-    for (int i = 0; i < ids.length; i += _chunk) {
-      List<int> part = ids.sublist(i, min(i + _chunk, ids.length));
-      deleted += await _query.whereIn('id', part).delete();
-    }
-    return deleted;
+        /// Oldest first: a new token is then after its old one. The
+        /// locking read of MySQL waits for an open rotate and then finds
+        /// its new token. A plain read there can give old rows.
+        QueryBuilder<Map<String, dynamic>> query = _ofUser(
+          id,
+          guard,
+        ).orderBy('id');
+        if (query.dbDriver.getName() == Driver.mysql) query.lockForUpdate();
+        List<int> ids = <int>[
+          for (Map<String, dynamic> row in await query.get())
+            /// exact match: MySQL compares text with no case by default
+            if (_token(row) case AccessToken t when t.tokenableId == id) t.id,
+        ];
+
+        /// in chunks: a query has at most 65,535 parameters
+        int deleted = 0;
+        for (int i = 0; i < ids.length; i += _chunk) {
+          List<int> part = ids.sublist(i, min(i + _chunk, ids.length));
+          int count = await _query.whereIn('id', part).delete();
+          deleted += count;
+
+          /// fewer is fine when another call deleted them first
+          if (count < part.length &&
+              await _query.whereIn('id', part).getFirst() != null) {
+            throw StateError(
+              'revokeAll: the database did not delete a token of the table '
+              "'$table', so no token was deleted. Look for a trigger or a "
+              'row-level security policy.',
+            );
+          }
+        }
+        return deleted;
+      },
+    );
   }
 
   static const int _chunk = 1000;
+
+  /// Postgres only, in a transaction: [revokeAll] ([wait]) waits here
+  /// for the open rotates of the user [id], and later rotates wait for
+  /// it. Rotates do not wait for each other. Without it, revokeAll does
+  /// not see the new token of an open rotate. MySQL sees it (it reads
+  /// the rows of now), and SQLite runs one write transaction at a time.
+  Future<void> _lockRotates(
+    Object id,
+    String guard, {
+    bool wait = false,
+  }) async {
+    if (_query.dbDriver.getName() != Driver.postgres) return;
+    String text = '$table:${_tokenableType(guard)}:${_typeOf(guard)}:$id';
+    Uint8List hash = Uint8List.fromList(
+      sha256.convert(utf8.encode(text)).bytes,
+    );
+    await QueryBuilder.query(
+      'SELECT 1 FROM pg_advisory_xact_lock${wait ? '' : '_shared'}'
+      '(@key)',
+      substitutionValues: <String, dynamic>{
+        'key': ByteData.sublistView(hash).getInt64(0),
+      },
+      connection: connection,
+    );
+  }
+
+  /// the tokens of the user [id] for [guard]
+  QueryBuilder<Map<String, dynamic>> _ofUser(Object id, String guard) {
+    return _query
+        .where('tokenable_type', _tokenableType(guard))
+        .where('tokenable_id', id)
+        .where('type', _typeOf(guard));
+  }
 
   /// Delete the expired tokens of this table (all types). Gives how many
   /// were deleted. Run it from a scheduled job.
