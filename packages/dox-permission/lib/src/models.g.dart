@@ -76,7 +76,12 @@ class RoleGenerator extends Model<Role> implements JsonWritable, JsonReadable {
   @override
   Role fromMap(Map<String, dynamic> m) => Role()
     ..id = m['id'] as int?
-    ..name = m['name'] as String?
+    ..name = switch (m['name']) {
+      String v => v,
+      null => null,
+      num v => '$v',
+      Object? v => v as String?,
+    }
     ..createdAt = switch (m['created_at']) {
       DateTime? v => v,
       Object? v => DateTime.parse(v as String),
@@ -128,6 +133,9 @@ class RoleGenerator extends Model<Role> implements JsonWritable, JsonReadable {
   }
 
   @override
+  Map<String, Type> get $decimalColumns => const <String, Type>{'name': String};
+
+  @override
   bool setColumnValue(String column, dynamic value) {
     Role instance = this as Role;
     switch (column) {
@@ -136,6 +144,7 @@ class RoleGenerator extends Model<Role> implements JsonWritable, JsonReadable {
         instance.id = value;
         return true;
       case 'name':
+        if (value is num) value = '$value';
         if (value is! String?) return false;
         instance.name = value;
         return true;
@@ -288,7 +297,12 @@ class PermissionGenerator extends Model<Permission>
   @override
   Permission fromMap(Map<String, dynamic> m) => Permission()
     ..id = m['id'] as int?
-    ..name = m['name'] as String?
+    ..name = switch (m['name']) {
+      String v => v,
+      null => null,
+      num v => '$v',
+      Object? v => v as String?,
+    }
     ..createdAt = switch (m['created_at']) {
       DateTime? v => v,
       Object? v => DateTime.parse(v as String),
@@ -340,6 +354,9 @@ class PermissionGenerator extends Model<Permission>
   }
 
   @override
+  Map<String, Type> get $decimalColumns => const <String, Type>{'name': String};
+
+  @override
   bool setColumnValue(String column, dynamic value) {
     Permission instance = this as Permission;
     switch (column) {
@@ -348,6 +365,7 @@ class PermissionGenerator extends Model<Permission>
         instance.id = value;
         return true;
       case 'name':
+        if (value is num) value = '$value';
         if (value is! String?) return false;
         instance.name = value;
         return true;
