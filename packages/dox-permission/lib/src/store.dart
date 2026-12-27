@@ -135,8 +135,11 @@ class Store {
     String? connection,
   ]) {
     return transaction(() async {
-      List<int> wanted = await ids(target, names, connection);
+      // The delete is first: it waits for another sync of this owner. A
+      // read before it makes MariaDB (innodb_snapshot_isolation) refuse
+      // the delete of rows that changed after the read (error 1020).
       await _own(pivot, owner, connection).delete();
+      List<int> wanted = await ids(target, names, connection);
       await link(pivot, owner, column, wanted, connection);
     }, connection);
   }

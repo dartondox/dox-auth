@@ -1,3 +1,7 @@
+## Unreleased
+
+- Fix: on newer MariaDB (for example 11.8), two `rotateAccessToken` calls for the same token at the same time could throw a database error (1020). Now one call wins. The other call throws `UnAuthorizedException`, the same as on the other databases.
+
 ## 3.2.4
 
 - New: `Gate.removeAfter(hook)` removes a hook of `Gate.after`. A hook may remove itself (or another hook) while a check runs.

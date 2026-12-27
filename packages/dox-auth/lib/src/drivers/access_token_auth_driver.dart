@@ -325,7 +325,15 @@ class AccessTokenAuthDriver extends AuthDriver {
     (AccessToken, DateTime?) result = await QueryBuilder.transaction(
       connection: connection,
       () async {
-        Map<String, dynamic>? row = await _own(token).getFirst();
+        /// The first read locks the row until the end of this
+        /// transaction, so a second rotate waits here and then reads
+        /// the row as the winner left it. A read with no lock is wrong
+        /// here: MariaDB (innodb_snapshot_isolation) refuses to update
+        /// a row that changed after it (error 1020). SQLite has no row
+        /// locks: it runs one write transaction at a time.
+        Map<String, dynamic>? row = await _own(token)
+            .lockForUpdate()
+            .getFirst();
         if (row == null) throw _revoked();
         if (!row.containsKey('rotated_at')) {
           throw StateError(
@@ -337,10 +345,7 @@ class AccessTokenAuthDriver extends AuthDriver {
         }
 
         /// The winner: only one update can set rotated_at from null.
-        /// Postgres and MySQL lock the row until the end of this
-        /// transaction, so a second update waits, then sees rotated_at
-        /// is set and changes 0 rows. SQLite runs one write
-        /// transaction at a time.
+        /// The second one changes 0 rows.
         int won = await _own(token)
             .whereNull('rotated_at')
             .update(<String, dynamic>{'rotated_at': now, 'updated_at': now});
@@ -350,10 +355,7 @@ class AccessTokenAuthDriver extends AuthDriver {
           );
         }
 
-        /// read again after the lock, so name and abilities are new
-        Map<String, dynamic>? locked = await _own(token).getFirst();
-        if (locked == null) throw _revoked();
-        AccessToken old = _token(locked);
+        AccessToken old = _token(row);
         if (old.tokenableId != token.tokenableId) throw _revoked();
         DateTime? oldEnd = old.expiresAt;
         if (oldEnd != null && !now.isBefore(oldEnd)) {

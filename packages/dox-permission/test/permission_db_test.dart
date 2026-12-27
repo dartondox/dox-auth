@@ -122,6 +122,21 @@ void tests(String connection) {
     expect(await user.permissionNames(), <String>['publish']);
   });
 
+  test('two syncs of the same user at the same time', () async {
+    await TestUser(1).syncRoles(<String>['editor']);
+    await TestUser(1).syncPermissions(<String>['edit posts']);
+    await Future.wait(<Future<void>>[
+      TestUser(1).syncRoles(<String>['admin']),
+      TestUser(1).syncRoles(<String>['admin']),
+    ]);
+    await Future.wait(<Future<void>>[
+      TestUser(1).syncPermissions(<String>['publish']),
+      TestUser(1).syncPermissions(<String>['publish']),
+    ]);
+    expect(await TestUser(1).roleNames(), <String>['admin']);
+    expect(await TestUser(1).permissionNames(), <String>['publish']);
+  });
+
   test('an unknown name throws and changes nothing', () async {
     TestUser user = TestUser(1);
     await user.assignRole('editor');
