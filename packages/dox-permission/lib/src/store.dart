@@ -133,21 +133,17 @@ class Store {
   /// transaction. Nothing changes when a name is not found.
   ///
   /// The order matters when syncs run at the same time:
-  /// - The names are read before the transaction. MariaDB
-  ///   (innodb_snapshot_isolation) refuses to change a row that changed
-  ///   after the first plain read of the transaction (error 1020). In a
-  ///   transaction of the caller they are read inside it, so on MySQL
-  ///   the read takes a shared lock: it is not a plain read. A role that
-  ///   is deleted after the read breaks the foreign key of the insert,
-  ///   so the sync throws and changes nothing.
+  /// - The read of the names takes a shared lock on MySQL. After a plain
+  ///   read, MariaDB (innodb_snapshot_isolation) refuses to change a row
+  ///   that changed after that read (error 1020). The lock also keeps a
+  ///   role until the end of the sync.
   /// - The insert is before the delete. On MySQL a delete that finds no
   ///   row locks the gap, and two new users then wait for each other.
   ///   The ids are sorted, so two inserts lock the rows in one order.
   ///   Syncs of one user can still deadlock there, so it tries again.
   ///
-  /// The insert skips a row that is there by the unique index of
-  /// `PermissionTables.up`. A table without it gets the row twice: the
-  /// checks still work, and a remove takes both.
+  /// It needs the unique index of `PermissionTables.up`, which skips a
+  /// row that is there. Without it, each sync adds the same rows again.
   static Future<void> sync(
     String pivot,
     Map<String, Object> owner,
@@ -155,11 +151,11 @@ class Store {
     String target,
     List<String> names, [
     String? connection,
-  ]) async {
-    List<int> wanted = (await ids(target, names, connection, true))..sort();
-    await transaction(
+  ]) {
+    return transaction(
       () async {
         await _lockOwner(pivot, owner, connection);
+        List<int> wanted = (await ids(target, names, connection, true))..sort();
         await link(pivot, owner, column, wanted, connection);
         QueryBuilder<Map<String, dynamic>> old = _own(pivot, owner, connection);
         if (wanted.isNotEmpty) old = old.whereNotIn(column, wanted);
@@ -173,7 +169,8 @@ class Store {
   /// Postgres only: a second sync of [owner] waits here until the first
   /// one is committed. Without it, neither sees the new rows of the
   /// other, and the owner keeps the rows of both. The lock is a number
-  /// made from the text, and it ends with the transaction. MySQL locks
+  /// made from the text, and it ends with the transaction. In lower
+  /// case: Postgres takes a uuid in any case as the same id. MySQL locks
   /// the rows, and SQLite runs one write transaction at a time.
   static Future<void> _lockOwner(
     String pivot,
@@ -184,7 +181,7 @@ class Store {
     await QueryBuilder.query(
       'SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(@key, 0))',
       substitutionValues: <String, dynamic>{
-        'key': 'dox_permission:$pivot:${owner.values.join(':')}',
+        'key': 'dox_permission:$pivot:${owner.values.join(':')}'.toLowerCase(),
       },
       connection: connection ?? Permissions.connection,
     );

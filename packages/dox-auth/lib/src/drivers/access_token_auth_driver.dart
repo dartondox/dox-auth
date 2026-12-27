@@ -1,6 +1,7 @@
 // ignore_for_file: depend_on_referenced_packages
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:dox_auth/dox_auth.dart';
@@ -325,6 +326,8 @@ class AccessTokenAuthDriver extends AuthDriver {
     (AccessToken, DateTime?) result = await QueryBuilder.transaction(
       connection: connection,
       () async {
+        await _lockRotates(token.tokenableId, guard);
+
         /// The first read locks the row until the end of this
         /// transaction, so a second rotate waits here and then reads
         /// the row as the winner left it. A read with no lock is wrong
@@ -449,61 +452,77 @@ class AccessTokenAuthDriver extends AuthDriver {
 
   /// Delete all tokens of [user]. Gives how many were deleted.
   ///
-  /// It also finds the new token of a [rotate] that runs at the same
-  /// time. The delete waits for that rotate, but on Postgres it does not
-  /// see the rows that were added while it waited. So it looks again,
-  /// until no token is left. A rotate can not hide from the last look:
-  /// its old row is there until the new one is.
-  Future<int> revokeAll(Model<dynamic> user, String guard) async {
+  /// The new token of a [rotate] that runs at the same time is deleted
+  /// too. A login that ends while this runs can lose its token.
+  ///
+  /// Throws a `StateError`, and deletes nothing, when the database keeps
+  /// a token (eg. by a trigger or a row-level security policy).
+  Future<int> revokeAll(Model<dynamic> user, String guard) {
     Object id = _idOf(user, guard);
-    int deleted = 0;
-    if (!_textIds) {
-      /// an int compare in SQL is exact. The delete of MySQL sees the
-      /// new rows, and SQLite runs one write at a time: one is enough.
-      bool again = _query.dbDriver.getName() == Driver.postgres;
-      do {
-        deleted += await _ofUser(id, guard).delete();
-      } while (again &&
-          await _ofUser(id, guard).onWriteConnection().getFirst() != null);
-      return deleted;
-    }
+    return QueryBuilder.transaction(
+      connection: connection,
+      attempts: 3,
+      () async {
+        await _lockRotates(id, guard, wait: true);
 
-    /// text: MySQL may match another case, so check the ids in Dart and
-    /// delete in chunks (a query has at most 65,535 parameters)
-    List<int> ids = await _idsOf(id, guard);
-    while (ids.isNotEmpty) {
-      for (int i = 0; i < ids.length; i += _chunk) {
-        List<int> part = ids.sublist(i, min(i + _chunk, ids.length));
-        deleted += await _query.whereIn('id', part).delete();
-      }
-      ids = await _idsOf(id, guard, again: true);
-    }
-    return deleted;
+        /// Oldest first: a new token is then after its old one. The
+        /// locking read of MySQL waits for an open rotate and then finds
+        /// its new token. A plain read there can give old rows.
+        QueryBuilder<Map<String, dynamic>> query = _ofUser(
+          id,
+          guard,
+        ).orderBy('id');
+        if (query.dbDriver.getName() == Driver.mysql) query.lockForUpdate();
+        List<int> ids = <int>[
+          for (Map<String, dynamic> row in await query.get())
+            /// exact match: MySQL compares text with no case by default
+            if (_token(row) case AccessToken t when t.tokenableId == id) t.id,
+        ];
+
+        /// in chunks: a query has at most 65,535 parameters
+        int deleted = 0;
+        for (int i = 0; i < ids.length; i += _chunk) {
+          List<int> part = ids.sublist(i, min(i + _chunk, ids.length));
+          int count = await _query.whereIn('id', part).delete();
+          deleted += count;
+
+          /// fewer is fine when another call deleted them first
+          if (count < part.length &&
+              await _query.whereIn('id', part).getFirst() != null) {
+            throw StateError(
+              'revokeAll: the database did not delete a token of the table '
+              "'$table', so no token was deleted. Look for a trigger or a "
+              'row-level security policy.',
+            );
+          }
+        }
+        return deleted;
+      },
+    );
   }
 
-  /// the token ids of the text user id [id], oldest first
-  Future<List<int>> _idsOf(
+  static const int _chunk = 1000;
+
+  /// Postgres only, in a transaction: [revokeAll] ([wait]) waits here
+  /// for the open rotates of the user [id], and later rotates wait for
+  /// it. Rotates do not wait for each other. Without it, revokeAll does
+  /// not see the new token of an open rotate. MySQL sees it (it reads
+  /// the rows of now), and SQLite runs one write transaction at a time.
+  Future<void> _lockRotates(
     Object id,
     String guard, {
-    bool again = false,
+    bool wait = false,
   }) async {
-    QueryBuilder<Map<String, dynamic>> query = _ofUser(
-      id,
-      guard,
-    ).onWriteConnection().orderBy('id');
-
-    /// In a transaction of the caller, a plain read of MySQL gives the
-    /// rows as they were at its first read. A locking read gives the
-    /// rows of now.
-    if (again &&
-        query.dbDriver.getName() == Driver.mysql &&
-        query.dbDriver.hasOpenTransaction) {
-      query = query.lockForUpdate();
-    }
-    return <int>[
-      for (Map<String, dynamic> row in await query.get())
-        if (_token(row) case AccessToken t when t.tokenableId == id) t.id,
-    ];
+    if (_query.dbDriver.getName() != Driver.postgres) return;
+    String text = '$table:${_tokenableType(guard)}:${_typeOf(guard)}:$id';
+    Uint8List hash = Uint8List.fromList(
+      sha256.convert(utf8.encode(text)).bytes,
+    );
+    await QueryBuilder.query(
+      'SELECT 1 FROM pg_advisory_xact_lock${wait ? '' : '_shared'}'
+      '(${ByteData.sublistView(hash).getInt64(0)})',
+      connection: connection,
+    );
   }
 
   /// the tokens of the user [id] for [guard]
@@ -513,8 +532,6 @@ class AccessTokenAuthDriver extends AuthDriver {
         .where('tokenable_id', id)
         .where('type', _typeOf(guard));
   }
-
-  static const int _chunk = 1000;
 
   /// Delete the expired tokens of this table (all types). Gives how many
   /// were deleted. Run it from a scheduled job.

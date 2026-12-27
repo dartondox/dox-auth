@@ -1,8 +1,11 @@
 // ignore_for_file: depend_on_referenced_packages
+import 'dart:async';
+
 import 'package:dox_auth/dox_auth.dart';
 import 'package:dox_core/dox_core.dart' hide Schema;
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_permission/dox_permission.dart';
+import 'package:dox_permission/src/store.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -184,6 +187,25 @@ void tests(String connection) {
         );
       }
     }
+  });
+
+  test('a role that is deleted during a sync is not found', () async {
+    await TestUser(1).syncRoles(<String>['editor']);
+    Completer<void> deleted = Completer<void>();
+    Future<void> remove = QueryBuilder.transaction(() async {
+      // holds the lock of the user, so the sync below has to wait
+      await TestUser(1).syncRoles(<String>['editor']);
+      await Store.table(PermissionTables.roles).where('name', 'admin').delete();
+      deleted.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }, connection: connection);
+    await deleted.future;
+    await expectLater(
+      TestUser(1).syncRoles(<String>['admin']),
+      throwsA(isA<RoleNotFoundException>()),
+    );
+    await remove;
+    expect(await TestUser(1).roleNames(), <String>['editor']);
   });
 
   test('a sync in a transaction of the caller', () async {
@@ -1075,6 +1097,18 @@ void tests(String connection) {
   group('uuid ids', () {
     setUpAll(() => remakeTables(connection, uuidIds: true));
     tearDownAll(() => remakeTables(connection));
+
+    test('syncs of a uuid in two letter cases: one list wins', () async {
+      String id = '0b6f8f4e-5d0f-4f7e-9a51-3b1c2d4e5f60';
+      for (int round = 0; round < 10; round++) {
+        await emptyUsers(connection);
+        await Future.wait(<Future<void>>[
+          TestUser(id).syncRoles(<String>['editor']),
+          TestUser(id.toUpperCase()).syncRoles(<String>['admin']),
+        ]);
+        expect(await TestUser(id).roleNames(), hasLength(1));
+      }
+    }, skip: connection == 'postgres' ? null : 'only Postgres has a uuid type');
 
     test('a uuid user', () async {
       String id = '0b6f8f4e-5d0f-4f7e-9a51-3b1c2d4e5f60';

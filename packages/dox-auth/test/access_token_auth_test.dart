@@ -1087,6 +1087,124 @@ void tests(String connection) {
     });
   }
 
+  for (String guard in <String>['api', 'text']) {
+    test('revokeAll ends while logins and rotates go on ($guard)', () async {
+      Model<dynamic> user = guard == 'text'
+          ? textUsers['7'] = TextUser('7')
+          : alice;
+      Auth auth = Auth(guard: guard);
+      bool stop = false;
+      Future<void> logins() async {
+        while (!stop) {
+          await auth.createAccessToken(user);
+          // SQLite answers with no wait: let the timers of the test run
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+
+      /// a client that rotates each new token at once
+      late AccessToken last;
+      Future<void> rotates() async {
+        try {
+          while (true) {
+            last = await auth.rotateAccessToken(last);
+            await Future<void>.delayed(Duration.zero);
+          }
+        } on UnAuthorizedException {
+          // revoked
+        }
+      }
+
+      last = await auth.createAccessToken(user);
+      List<Future<void>> clients = <Future<void>>[logins(), logins()];
+      Future<void> client = rotates();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      try {
+        await auth
+            .revokeAllAccessTokens(user)
+            .timeout(const Duration(seconds: 10));
+        await client.timeout(const Duration(seconds: 10));
+      } finally {
+        stop = true;
+      }
+      await Future.wait(clients);
+      expect((await verify(last.value, guard: guard)).isLoggedIn(), isFalse);
+    });
+  }
+
+  test(
+    'revokeAll throws when the database keeps a token',
+    () async {
+      DBDriver db = SqlQueryBuilder().getDBDriver(connection);
+      AccessToken kept = await Auth().createAccessToken(alice, name: 'kept');
+      await Auth().createAccessToken(alice);
+      if (connection == 'postgres') {
+        await db.execute(
+          'CREATE OR REPLACE FUNCTION test_at_keep() RETURNS trigger AS '
+          r"$$ BEGIN IF OLD.name = 'kept' THEN RETURN NULL; END IF; "
+          r'RETURN OLD; END $$ LANGUAGE plpgsql',
+        );
+        await db.execute(
+          'CREATE TRIGGER test_at_keep BEFORE DELETE ON $table '
+          'FOR EACH ROW EXECUTE FUNCTION test_at_keep()',
+        );
+      } else {
+        await db.execute(
+          'CREATE TRIGGER test_at_keep BEFORE DELETE ON $table '
+          "WHEN OLD.name = 'kept' BEGIN SELECT RAISE(IGNORE); END",
+        );
+      }
+      try {
+        await expectLater(
+          Auth().revokeAllAccessTokens(alice),
+          throwsA(isA<StateError>()),
+        );
+        expect(await Auth().accessTokens(alice), hasLength(2));
+        expect((await verify(kept.value)).isLoggedIn(), isTrue);
+      } finally {
+        await db.execute(
+          'DROP TRIGGER test_at_keep${connection == 'postgres' ? ' ON $table' : ''}',
+        );
+      }
+    },
+    skip: connection == 'mysql'
+        ? 'a MySQL trigger can not skip a delete with no error'
+        : null,
+  );
+
+  for (String guard in <String>['api', 'text']) {
+    test(
+      'revokeAll in a transaction finds a login after its first read ($guard)',
+      () async {
+        Model<dynamic> user = guard == 'text'
+            ? textUsers['7'] = TextUser('7')
+            : alice;
+        Auth auth = Auth(guard: guard);
+        Completer<void> read = Completer<void>();
+        Completer<void> login = Completer<void>();
+        Future<int?> revoke =
+            QueryBuilder.transaction(() async {
+              await auth.accessTokens(user);
+              read.complete();
+              await login.future;
+              return auth.revokeAllAccessTokens(user);
+            }, connection: connection).then<int?>(
+              (int count) => count,
+              // newer MariaDB refuses: the row is newer than the first read
+              onError: (Object e) =>
+                  e is MysqlException && e.code == 1020 ? null : throw e,
+            );
+        await read.future;
+        await auth.createAccessToken(user);
+        login.complete();
+        int? count = await revoke;
+        expect(count, anyOf(isNull, 1));
+        expect(await auth.accessTokens(user), hasLength(count == null ? 1 : 0));
+      },
+      skip: connection == 'sqlite' ? 'one write transaction at a time' : null,
+    );
+  }
+
   test('rotateAccessToken: a revoked token is refused', () async {
     AccessToken token = await Auth().createAccessToken(alice);
     await Auth().revokeAccessToken(alice, token.id);

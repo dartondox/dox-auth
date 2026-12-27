@@ -165,7 +165,8 @@ await user.syncPermissions(<String>['publish posts']); // exactly these direct o
 
 - The role or permission must be in the database first. An unknown name throws `RoleNotFoundException` or `PermissionNotFoundException` (`names` has the missing names).
 - A sync runs in one transaction. When a name is not found, nothing changes.
-- When two syncs of the same user or role run at the same time, one list wins. On MySQL and MariaDB, a sync tries again after a deadlock, three times at most. In your own transaction it can not do that, so use `QueryBuilder.transaction(..., attempts: 3)`.
+- When two syncs of the same user or role run at the same time, one list wins. On Postgres, this is true only at the default isolation level (READ COMMITTED). On MySQL and MariaDB, a sync tries again after a deadlock, three times at most. In your own transaction it can not do that, so use `QueryBuilder.transaction(..., attempts: 3)`.
+- The unique indexes that `PermissionTables.up` makes are required. If you make the tables yourself, add the same indexes. Without them, each sync adds the same rows again.
 - The user must be saved (an int or String id). Else a write throws `StateError`.
 
 ### 4. Check a user
