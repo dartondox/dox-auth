@@ -520,7 +520,10 @@ class AccessTokenAuthDriver extends AuthDriver {
     );
     await QueryBuilder.query(
       'SELECT 1 FROM pg_advisory_xact_lock${wait ? '' : '_shared'}'
-      '(${ByteData.sublistView(hash).getInt64(0)})',
+      '(@key)',
+      substitutionValues: <String, dynamic>{
+        'key': ByteData.sublistView(hash).getInt64(0),
+      },
       connection: connection,
     );
   }
