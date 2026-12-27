@@ -1,7 +1,10 @@
 ## Unreleased
 
 - Fix: on MySQL, a role or permission write for a user, role or permission that is not there now throws, when a foreign key protects the row. Before, the write did nothing and reported success. A second write of the same role or permission still does nothing. A value that the column can not hold (for example a text user id for an int `user_id` column) now also throws on MySQL in strict mode. Before, MySQL stored 0 for it.
-- Fix: on newer MariaDB (for example 11.8), two `syncRoles` or `syncPermissions` calls for the same user or role at the same time could throw a database error (1020). Now the second call waits for the first call.
+- Fix: on newer MariaDB (for example 11.8), two `syncRoles` or `syncPermissions` calls for the same user or role at the same time could throw a database error (1020). Now the two calls work.
+- Fix: on MySQL and MariaDB, `syncRoles` or `syncPermissions` calls for different new users at the same time could fail with a deadlock error (1213). Now they work. A sync also tries again after a deadlock, three times at most. In your own transaction it does not try again.
+- Fix: on Postgres, two syncs of the same user or role at the same time could keep the names of both lists. Now the user or role has the list of the last sync.
+- Change: a write reads the ids of the role and permission names from the write database, not from a read replica.
 
 ## 0.0.1
 

@@ -428,12 +428,10 @@ class AccessTokenAuthDriver extends AuthDriver {
   /// All tokens of [user] for [guard], newest first. Expired ones too.
   Future<List<AccessToken>> all(Model<dynamic> user, String guard) async {
     Object id = _idOf(user, guard);
-    List<Map<String, dynamic>> rows = await _query
-        .where('tokenable_type', _tokenableType(guard))
-        .where('tokenable_id', id)
-        .where('type', _typeOf(guard))
-        .orderBy('id', 'desc')
-        .get();
+    List<Map<String, dynamic>> rows = await _ofUser(
+      id,
+      guard,
+    ).orderBy('id', 'desc').get();
 
     /// exact match: MySQL compares text with no case by default
     return <AccessToken>[
@@ -450,26 +448,70 @@ class AccessTokenAuthDriver extends AuthDriver {
   }
 
   /// Delete all tokens of [user]. Gives how many were deleted.
+  ///
+  /// It also finds the new token of a [rotate] that runs at the same
+  /// time. The delete waits for that rotate, but on Postgres it does not
+  /// see the rows that were added while it waited. So it looks again,
+  /// until no token is left. A rotate can not hide from the last look:
+  /// its old row is there until the new one is.
   Future<int> revokeAll(Model<dynamic> user, String guard) async {
     Object id = _idOf(user, guard);
+    int deleted = 0;
     if (!_textIds) {
-      /// an int compare in SQL is exact
-      return _query
-          .where('tokenable_type', _tokenableType(guard))
-          .where('tokenable_id', id)
-          .where('type', _typeOf(guard))
-          .delete();
+      /// an int compare in SQL is exact. The delete of MySQL sees the
+      /// new rows, and SQLite runs one write at a time: one is enough.
+      bool again = _query.dbDriver.getName() == Driver.postgres;
+      do {
+        deleted += await _ofUser(id, guard).delete();
+      } while (again &&
+          await _ofUser(id, guard).onWriteConnection().getFirst() != null);
+      return deleted;
     }
 
     /// text: MySQL may match another case, so check the ids in Dart and
     /// delete in chunks (a query has at most 65,535 parameters)
-    List<int> ids = <int>[for (AccessToken t in await all(user, guard)) t.id];
-    int deleted = 0;
-    for (int i = 0; i < ids.length; i += _chunk) {
-      List<int> part = ids.sublist(i, min(i + _chunk, ids.length));
-      deleted += await _query.whereIn('id', part).delete();
+    List<int> ids = await _idsOf(id, guard);
+    while (ids.isNotEmpty) {
+      for (int i = 0; i < ids.length; i += _chunk) {
+        List<int> part = ids.sublist(i, min(i + _chunk, ids.length));
+        deleted += await _query.whereIn('id', part).delete();
+      }
+      ids = await _idsOf(id, guard, again: true);
     }
     return deleted;
+  }
+
+  /// the token ids of the text user id [id], oldest first
+  Future<List<int>> _idsOf(
+    Object id,
+    String guard, {
+    bool again = false,
+  }) async {
+    QueryBuilder<Map<String, dynamic>> query = _ofUser(
+      id,
+      guard,
+    ).onWriteConnection().orderBy('id');
+
+    /// In a transaction of the caller, a plain read of MySQL gives the
+    /// rows as they were at its first read. A locking read gives the
+    /// rows of now.
+    if (again &&
+        query.dbDriver.getName() == Driver.mysql &&
+        query.dbDriver.hasOpenTransaction) {
+      query = query.lockForUpdate();
+    }
+    return <int>[
+      for (Map<String, dynamic> row in await query.get())
+        if (_token(row) case AccessToken t when t.tokenableId == id) t.id,
+    ];
+  }
+
+  /// the tokens of the user [id] for [guard]
+  QueryBuilder<Map<String, dynamic>> _ofUser(Object id, String guard) {
+    return _query
+        .where('tokenable_type', _tokenableType(guard))
+        .where('tokenable_id', id)
+        .where('type', _typeOf(guard));
   }
 
   static const int _chunk = 1000;

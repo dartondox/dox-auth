@@ -244,6 +244,7 @@ The JSON has a `code` and a `message`: `role_not_found`, `permission_not_found`,
 - Names are exact: `Admin` and `admin` are two names.
 - `rename(name)` works on a `Role` and on a `Permission`. The users and roles that have it keep it. A `save()` with a changed `name` runs the same checks.
 - A sync runs in one transaction. When a name is not found, nothing changes.
+- When two syncs of the same user or role run at the same time, one list wins. On MySQL and MariaDB, a sync tries again after a deadlock, three times at most. In your own transaction it can not do that, so use `QueryBuilder.transaction(..., attempts: 3)`.
 - All user models share the roles and the permissions. If `User` and `Admin` both use the role `editor`, a change to its permissions changes both.
 
 ### Check a permission

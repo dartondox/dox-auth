@@ -1,4 +1,5 @@
 // ignore_for_file: depend_on_referenced_packages
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -1054,6 +1055,37 @@ void tests(String connection) {
     expect(results.whereType<UnAuthorizedException>(), hasLength(1));
     expect(await rows(), 2);
   });
+
+  /// Starts revokeAll while a rotate is open (its new token is written,
+  /// but not committed). SQLite runs them one after the other.
+  for (String guard in <String>['api', 'text']) {
+    test('revokeAll during a rotate leaves no token ($guard)', () async {
+      Model<dynamic> user = guard == 'text'
+          ? textUsers['7'] = TextUser('7')
+          : alice;
+      Auth auth = Auth(guard: guard);
+      for (int round = 0; round < 5; round++) {
+        AccessToken token = await auth.createAccessToken(user);
+        await auth.createAccessToken(user);
+        Completer<void> rotated = Completer<void>();
+        late AccessToken next;
+        Future<void> rotate = QueryBuilder.transaction(() async {
+          next = await auth.rotateAccessToken(
+            token,
+            grace: const Duration(minutes: 1),
+          );
+          rotated.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }, connection: connection);
+        await rotated.future;
+        Future<int> revoked = auth.revokeAllAccessTokens(user);
+        await rotate;
+        expect(await revoked, 3);
+        expect((await verify(next.value, guard: guard)).isLoggedIn(), isFalse);
+        expect(await auth.accessTokens(user), isEmpty);
+      }
+    });
+  }
 
   test('rotateAccessToken: a revoked token is refused', () async {
     AccessToken token = await Auth().createAccessToken(alice);

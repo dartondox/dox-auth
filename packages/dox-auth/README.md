@@ -240,6 +240,8 @@ Rotate (renew) a token:
 - Each rotate gives a full new life. So a client that rotates again and again stays logged in forever. If you want a limit, check `token.createdAt` of the first login yourself, or set `expiresIn`.
 - `rotateAccessToken` needs the `rotated_at` column (see below). It runs in one transaction: when it fails, nothing is changed.
 
+`revokeAllAccessTokens` also deletes the new token of a rotate that runs at the same time. `revokeAccessToken` deletes only the token with that id. A token that a rotate made from it continues to work. In your own transaction on MySQL or MariaDB, `revokeAllAccessTokens` can throw a deadlock error (1213) or error 1020. Then nothing is deleted. Use `QueryBuilder.transaction(..., attempts: 3)` to try again.
+
 `setAccessTokenAbilities` throws an `UnAuthorizedException` when the token is revoked, and an `ArgumentError` for a token of another guard.
 
 **Existing token tables:** tables made before this version have no `rotated_at` column. Everything works without it, except `rotateAccessToken`: it throws a `StateError` that names the column. To use it, add the column in a new migration:
