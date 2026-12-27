@@ -182,15 +182,30 @@ class AccessTokenAuthDriver extends AuthDriver {
     _checkName(name);
     DateTime now = DateTime.now().toUtc();
     Duration? ttl = expiresIn ?? this.expiresIn;
-    return _insert(
-      user,
-      guard,
-      secret: secret,
-      name: name,
-      abilities: abilities,
-      now: now,
-      expiresAt: ttl == null ? null : now.add(ttl),
-    );
+
+    /// On MySQL a [revokeAll] of the same user can deadlock with this
+    /// insert, so it runs again. Not in a transaction of the app: a
+    /// deadlock ends all of it, so only the app can run it again.
+    int attempts = _query.dbDriver.hasOpenTransaction ? 1 : 3;
+    for (int attempt = 1; ; attempt++) {
+      try {
+        return await _insert(
+          user,
+          guard,
+          secret: secret,
+          name: name,
+          abilities: abilities,
+          now: now,
+          expiresAt: ttl == null ? null : now.add(ttl),
+        );
+      } catch (error) {
+        if (attempt >= attempts ||
+            error is! MysqlException ||
+            error.code != 1213) {
+          rethrow;
+        }
+      }
+    }
   }
 
   Future<AccessToken> _insert(
