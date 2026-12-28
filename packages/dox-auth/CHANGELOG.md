@@ -1,4 +1,4 @@
-## Unreleased
+## 3.3.0
 
 - Fix: on newer MariaDB (for example 11.8), two `rotateAccessToken` calls for the same token at the same time could throw a database error (1020). Now one call wins. The other call throws `UnAuthorizedException`, the same as on the other databases.
 - Security fix: `revokeAllAccessTokens` could miss the new token of a `rotateAccessToken` call that ran at the same time. The new token then continued to work. This occurred on Postgres, and with text or uuid user ids also on MySQL and MariaDB. Now `revokeAllAccessTokens` deletes that token too. On Postgres, a rotate and a `revokeAllAccessTokens` call of the same user now wait for each other.
